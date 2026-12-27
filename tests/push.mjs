@@ -23,7 +23,11 @@ try {
   const id = crypto.randomUUID()
   const login = await fetch(base + '/api/auth/signup', {
     method: 'POST',
-    body: JSON.stringify({ name: 'Alert test', password: id, email: id + '@example.com' }),
+    body: JSON.stringify({
+      name: 'Alert test',
+      password: crypto.randomUUID(),
+      email: id + '@example.com',
+    }),
   })
   const { token } = await login.json()
   assert.ok(token)
