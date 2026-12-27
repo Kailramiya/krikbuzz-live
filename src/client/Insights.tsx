@@ -3,6 +3,7 @@ import {ChartSpline,ChevronLeft,ChevronRight,CornerUpLeft,FastForward,Pause,Play
 import {current,overs,teams,type Ball} from '../shared/cricket'
 import {recap,replay} from '../shared/analysis'
 import {path,api,type Snapshot} from './live'
+import {Forecast} from './Forecast'
 import {Flag} from './Score'
 
 function Worm({balls,b}:{balls:Ball[],b:Ball}){
@@ -95,6 +96,7 @@ export function Insights({snapshot,moment,goLive}:{snapshot:Snapshot;moment:numb
  {(busy||notice)&&<p className="notice" role="status">{busy?'Opening replay…':notice}</p>}
  </div>
  </section>
+ <Forecast game={g}/>
  <section className="panel">
  <div className="panel-title"><h2><Flag team={i.team}/>{teams[i.team]} breakdown</h2></div>
  <div className="statline">{[[list.filter(d=>d.outcome==='0').length,'Dot balls'],[summary.boundaries,'Boundaries'],[i.extras,'Extras'],[i.partnership,'Partnership']].map(([v,label])=><div key={label}><b>{v}</b><span>{label}</span></div>)}</div>

@@ -90,3 +90,44 @@
 .voice-lang{margin-inline:15px}
 .voice-lang select{min-height:44px;font-weight:600;color:var(--ink);padding-inline:2px}
 .voice-lang span{font-size:11px}
+.big-event{display:grid;place-items:center;width:46px;height:46px;font-size:31px;border-radius:50%;border:1px solid #ffffff74;box-shadow:0 0 25px #8cb3ff88}
+.player-button{color:#1548ac;text-align:left;display:inline;min-height:44px;margin-block:-10px;line-height:1.4;vertical-align:middle}
+.player-button:hover{text-decoration:underline}
+.player dialog{font-variant-numeric:tabular-nums}
+dialog.player{width:min(470px,95vw)}
+.player-name{background:linear-gradient(118deg,#1948a1,#102453);color:white;padding:21px}
+.player-name span{font-size:12px;color:#d7e5ff}
+.player-name h2{margin:4px 0 0;font-size:25px;letter-spacing:-.7px}
+.player-name .close:hover{color:#afd6ff}
+.matchup,.fall{border-top:1px solid var(--line);padding:18px 22px}
+.matchup h3,.fall h3{font-size:16px;letter-spacing:-.35px;margin-bottom:7px}
+.matchup-row{margin-top:13px}
+.matchup-row>span{float:right;color:var(--sub);font-size:13px}
+.matchup .chips{gap:0;margin:2px -6px 0}
+.matchup .chips button:not(.close){width:44px;margin:0}
+.matchup .chips button:hover span{outline:2px solid var(--blue);outline-offset:2px}
+.matchup p{font-weight:450;display:flex;gap:7px;align-items:center;font-size:12px;margin:7px 0 0}
+.fall button{width:100%;justify-content:flex-start;font-size:13px;text-align:left;gap:12px}
+.fall button span:nth-last-child(2){margin-left:auto;white-space:nowrap;font-weight:500;color:var(--sub)}
+.fall .chip{width:26px;height:26px;font-size:12px}
+.forecast details{padding:0 22px 4px;color:var(--sub);font-size:13px}
+.forecast details p{margin-bottom:12px}
+.forecast summary{cursor:pointer;line-height:44px;font-weight:580}
+.projection,.odds-labels,.odds-meter{display:flex;align-items:center;gap:15px}
+.projection{padding:15px 22px 0}
+.projection b{font-family:Barlow;font-size:44px;line-height:1;color:var(--blue)}
+.projection span,.odds-labels span{font-size:13px;color:var(--sub)}
+.odds{padding:20px 22px 3px}
+.odds-labels{justify-content:space-between;margin-bottom:10px;font-size:14px}
+.odds-meter{gap:0;border-radius:4px;overflow:hidden}
+.odds-meter span{background:#9ba6be;height:12px}
+.odds-meter .team0{background:#195ce9}.odds-meter .team1{background:#f5b620}
+@media(max-width:560px){
+ .big-event{width:35px;height:35px;font-size:25px}
+ .player-button{margin-block:-9px;max-width:100%}
+ .odds-labels,.odds-labels span{gap:6px;font-size:12px}
+ .odds,.fall{padding:14px}
+ .projection span{font-size:12px}
+}
+@media(prefers-reduced-motion:no-preference){.big-event{animation:big-score .36s cubic-bezier(.14,1.4,.65,1)}}
+@keyframes big-score{0%{transform:scale(.5) rotate(-12deg);opacity:0}100%{transform:scale(1);opacity:1}}

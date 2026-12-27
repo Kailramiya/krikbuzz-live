@@ -12,6 +12,7 @@ import {
   type Rank,
   type User,
 } from '../shared/cricket'
+import {Player,type PlayerSelection} from './Player'
 import type { Snapshot } from './live'
 export const Stadium = memo(function Stadium() {
   return (
@@ -138,11 +139,18 @@ export function Flag({ team }: { team: number }) {
     </svg>
   )
 }
-export function Banner({ game: g, status }: { game: Game; status: string }) {
+export function Banner({ game: g, status, last }: { game: Game; status: string;last?:Ball }) {
   const i = current(g),
     first = g.innings[0],
     chase = g.innings.length === 2,
     need = first.runs + 1 - i.runs
+  const [event,setEvent]=useState('')
+  useEffect(()=>{
+    if(!last||status!=='Live'||(!last.isWicket&&last.runs<4)||Date.now()-last.timestamp>2000)return
+    setEvent(last.outcome)
+    const id=setTimeout(()=>setEvent(''),1500)
+    return ()=>{clearTimeout(id);setEvent('')}
+  },[last?.seq,status])
   const banner = useRef<HTMLElement>(null)
   const [compact, setCompact] = useState(false)
   useEffect(() => {
@@ -210,7 +218,7 @@ export function Banner({ game: g, status }: { game: Game; status: string }) {
               </div>
             )
           })}
-          <div className="versus">vs</div>
+          <div className="versus">{event?<span key={last?.seq} className={'big-event c'+event}>{event}</span>:'vs'}</div>
         </div>
         <div className="situation" role="status">
           {g.result ||
@@ -225,7 +233,7 @@ export function Banner({ game: g, status }: { game: Game; status: string }) {
                 ' balls'
               : first.done
                 ? teams[1 - first.team] + ' need ' + (i.runs + 1) + ' to win'
-                : teams[i.team] + ' won the toss and elected to bat')}
+                : i.partnership&&i.legalBalls>5 ? 'Partnership · '+i.partnership+' runs' : teams[i.team] + ' won the toss and elected to bat')}
         </div>
         <div className="rates">
           <span>
@@ -253,13 +261,16 @@ export function Banner({ game: g, status }: { game: Game; status: string }) {
 function Chip({ value }: { value?: Outcome }) {
   return <span className={'chip c' + value}>{value === '0' ? '•' : value}</span>
 }
-function Figures({ i, full = false }: { i: Innings; full?: boolean }) {
+function Figures({ i, full = false,balls,replay }: { i: Innings; full?: boolean;balls:Ball[];replay:(seq:number)=>void }) {
+  const [selection,setSelection]=useState<PlayerSelection|null>(null)
+  const details=(name:string,bowling:boolean)=><button className="player-button" onClick={()=>setSelection({name,bowling,deliveries:balls})}>{name}</button>
   const bowl = i.bowl[Math.max(0, i.totals.length - 1)]
   const batters = full
     ? i.bat.filter((p, k) => p.balls || (!i.done && [i.striker, i.other].includes(k)))
     : [i.bat[i.striker], i.bat[i.other]]
   return (
     <div className="figures">
+      {selection&&<Player selection={selection} close={()=>setSelection(null)} replay={replay}/>}
       <table>
         <thead>
           <tr>
@@ -275,7 +286,7 @@ function Figures({ i, full = false }: { i: Innings; full?: boolean }) {
           {batters.map((p) => (
             <tr key={p.name}>
               <th>
-                {p.name}
+                {details(p.name,false)}
                 {!i.done && p === i.bat[i.striker] && (
                   <span role="img" className="striker" aria-label="On strike">
                     {' '}
@@ -306,7 +317,7 @@ function Figures({ i, full = false }: { i: Innings; full?: boolean }) {
         <tbody>
           {(full ? i.bowl.filter((p) => p.balls || p.runs) : [bowl]).map((p) => (
             <tr key={p.name}>
-              <th>{p.name}</th>
+              <th>{details(p.name,true)}</th>
               <td>{overs(p.balls)}</td>
               <td>{p.runs}</td>
               <td>{p.wickets}</td>
@@ -340,7 +351,7 @@ export function Feed({ snapshot: { game, balls },onReplay }: { snapshot: Snapsho
           </div>
           <span>{i.totals.at(-1)} runs</span>
         </div>
-        <Figures i={i} />
+        <Figures i={i} balls={balls} replay={onReplay}/>
       </section>
       <section className="panel feed" tabIndex={0} aria-label="Ball by ball">
         <div className="panel-title">
@@ -386,7 +397,7 @@ function Delivery({ b,onReplay }: { b: Ball;onReplay:(n:number)=>void }) {
     </article>
   )
 }
-export function Scorecard({ game, summary }: Snapshot) {
+export function Scorecard({ game, summary,balls,replay }: Snapshot&{replay:(seq:number)=>void}) {
   return (
     <>
       {summary && (
@@ -405,7 +416,7 @@ export function Scorecard({ game, summary }: Snapshot) {
           </ol>
         </section>
       )}
-      {game.innings.map((i) => (
+      {game.innings.map((i,innings) => (
         <section key={i.team} className="panel">
           <div className="panel-title">
             <h2>
@@ -416,10 +427,14 @@ export function Scorecard({ game, summary }: Snapshot) {
               {i.runs}/{i.wickets} ({overs(i.legalBalls)})
             </strong>
           </div>
-          <Figures i={i} full />
+          <Figures i={i} full balls={balls} replay={replay}/>
           <div className="extras">
-            Extras <b>{i.extras}</b>
+           Extras <b>{i.extras}</b> · {balls.filter(b=>b.innings===innings+1&&b.outcome==='Wd').length} wides · {balls.filter(b=>b.innings===innings+1&&b.outcome==='Nb').length} no-balls
           </div>
+          {i.wickets>0&&<div className="fall"><h3>Fall of wickets</h3>
+          {balls.filter(b=>b.innings===innings+1&&b.isWicket).map(b=><button key={b.seq} onClick={()=>replay(b.seq)}>
+            <span className="chip cW">W</span><strong>{b.score.runs}/{b.score.wickets}</strong>{b.batter}<span>{b.score.overs} ov</span><PlayCircle size={17}/>
+          </button>)}</div>}
           <div className="panel-title">
             <h2>
               <ChartNoAxesColumn />

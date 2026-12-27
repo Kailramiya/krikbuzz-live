@@ -1,4 +1,4 @@
-import { type Ball, type Game, fresh, deliver } from './cricket'
+import { roll,current,type Ball, type Game, fresh, deliver } from './cricket'
 
 export function replay(balls:Ball[],seq:number):Game{
  const g=fresh(balls[0].cycle,balls[0].seq-1)
@@ -16,3 +16,32 @@ export function recap(balls:Ball[]){
  return {runs,wickets,boundaries,featured:featured?.seq,count:balls.length}
 }
 export type Recap=ReturnType<typeof recap>
+
+// Independent paths use the demo's outcome distribution, never the live generator.
+export function forecast(g:Game){
+ const innings=current(g)
+ const chasing=g.innings.length===2
+ const trial=roll(31052026)
+ let wins=0,draws=0
+ const scores:number[]=[]
+ for(let run=0;run<2000;run++){
+   let total=innings.runs, wickets=innings.wickets, legal=innings.legalBalls, free=innings.freeHit
+   while(legal<30&&wickets<10&&(!chasing||total<=g.innings[0].runs)){
+    const outcome=trial()
+    if(outcome==='Wd'||outcome==='Nb'){
+     total++
+     if(outcome==='Nb')free=true
+     continue
+    }
+    if(outcome==='W'){if(!free)wickets++}
+    else total+=Number(outcome)
+    legal++;free=false
+   }
+   if(chasing){
+     if(total>g.innings[0].runs)wins++
+     if(total===g.innings[0].runs)draws++
+   }else scores.push(total)
+ }
+ scores.sort((a,b)=>a-b)
+ return {wins:wins/20,draws:draws/20,defends:(2000-wins-draws)/20,low:scores[200],median:scores[1000],high:scores[1799]}
+}

@@ -186,11 +186,11 @@ export class Match extends DurableObject<Env> {
     for(let n=0;n<rows.length;n+=4){
       const results=await Promise.allSettled(rows.slice(n,n+4).map(async row=>{
         const status=await sendWicket(keys.priv,JSON.parse(row.subscription),b,team,'https://krikbuzz-live-app.aman-matchday.workers.dev/')
-        console.log('Wicket delivery',b.seq,status)
+
         if(status===404||status===410)this.db.exec('DELETE FROM alerts WHERE endpoint=? AND cycle=?',row.endpoint,b.cycle)
         else if(status>=400)console.warn('Wicket notification unavailable',status)
       }))
-      for(const r of results)if(r.status==='rejected')console.warn('Wicket delivery error',r.reason.name,r.reason.message?.split('https://')[0]?.slice(0,90))
+      for(const r of results)if(r.status==='rejected')console.warn('Wicket delivery error',r.reason?.name)
     }
   }
   private tick() {

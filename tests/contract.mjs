@@ -22,6 +22,8 @@ async function call(url, body, status = 200, auth = token) {
   return data
 }
 assert.deepEqual(await call('/api/health'), { status: 'ok' })
+await call(path+'/alerts',{},401)
+await call(path+'/reactions',{},401)
 const account = {
   email: randomUUID() + '@example.com',
   password: randomUUID(),
@@ -47,6 +49,10 @@ if (process.env.ADMIN_PASSWORD) {
 }
 console.log('PASS health, signup, login, authorization')
 const snapshot = (await call('/api/matches')).matches[0]
+await call(path+'/alerts',{action:'subscribe'},400)
+await call(path+'/reactions',{reaction:'Fire',cycle:-1},409)
+await call(path+'/reactions',{reaction:'Cheer',cycle:snapshot.game.cycle})
+await call(path+'/moments/invalid',null,400)
 assert.equal(snapshot.id, 'demo')
 const { balls } = await call(path + '/balls?since=' + Math.max(0, snapshot.seq - 3))
 assert.ok(balls.length > 0)

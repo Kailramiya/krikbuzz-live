@@ -109,7 +109,7 @@ function App() {
                 </button>
               </div>
             )}
-            <Banner game={snapshot.game} status={status} />
+            <Banner game={snapshot.game} status={status} last={snapshot.balls.at(-1)}/>
             <div className="mobile-tabs">
               {['Live','Scorecard','Insights','Leaderboard'].map((label,n)=><button key={label} className={tab===n?'chosen':''} aria-current={tab===n?'page':undefined} onClick={()=>select(n)}>{label}</button>)}
             </div>
@@ -124,7 +124,7 @@ function App() {
                 {tab === 0 ? (
                   <Feed snapshot={snapshot} onReplay={seq=>select(2,seq)} />
                 ) : tab === 1 ? (
-                  <Scorecard {...snapshot} />
+                  <Scorecard {...snapshot} replay={seq=>select(2,seq)}/>
                 ) : tab===2 ? (
                   <Insights snapshot={snapshot} moment={moment} goLive={()=>select(2)} />
                 ) : (
