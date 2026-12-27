@@ -12,6 +12,8 @@ try {
   const base = process.env.BASE_URL || 'http://localhost:8787'
   if (!process.env.BASE_URL)
     await page.addInitScript(() => {
+      window.calls = []
+      window.speechSynthesis.speak = (u) => window.calls.push(u.text)
       window.SpeechRecognition = class {
         start() {
           this.onresult({ results: [[{ transcript: 'What is the current score?' }]] })
@@ -36,6 +38,16 @@ try {
     }
   }
   const click = (name) => page.getByRole('button', { name, exact: true }).click({ timeout: 7000 })
+  if (!process.env.BASE_URL) {
+    await click('Listen to live deliveries')
+    await page.waitForFunction(() => window.calls.length >= 2)
+    await click('Stop audio commentary')
+    assert.ok(
+      await page.evaluate(() =>
+        window.calls.every((t) => t.length > 0 && !t.includes('undefined')),
+      ),
+    )
+  }
   await click('Scorecard')
   await page.waitForSelector('.bars')
   await click('Leaderboard')
@@ -72,7 +84,9 @@ try {
     await page.waitForSelector('.history-row')
     await click('Chat')
     await page.locator('.reactions button').first().click()
-    await page.waitForFunction(()=>Number(document.querySelector('.reactions strong')?.textContent)>0)
+    await page.waitForFunction(
+      () => Number(document.querySelector('.reactions strong')?.textContent) > 0,
+    )
     await page.getByLabel('Chat message').fill('What a shot!')
     await click('Send message')
     await page.getByText('What a shot!', { exact: true }).last().waitFor()
@@ -86,7 +100,9 @@ try {
   await page.waitForSelector('.offline')
   await click('Scorecard')
   await page.waitForSelector('.bars')
+  await page.waitForTimeout(3200)
   await context.setOffline(false)
+  await page.waitForSelector('.catchup')
   await page.waitForSelector('.status:not(.paused)')
   assert.deepEqual(errors, [])
   console.log(

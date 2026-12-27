@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  CheckCircle2,Flame,HandHeart,ThumbsUp,Volume2,Square,PlayCircle,
+  CheckCircle2,
+  Flame,
+  HandHeart,
+  ThumbsUp,
+  Volume2,
+  Square,
+  PlayCircle,
   LockKeyhole,
   MessageCircle,
   Mic,
@@ -10,7 +16,9 @@ import {
   X,
 } from 'lucide-react'
 import {
-  buckets,reactionNames,type Reaction,
+  buckets,
+  reactionNames,
+  type Reaction,
   current,
   eligible,
   type User,
@@ -111,9 +119,12 @@ export function Predict({ live, login }: Props) {
     g = snapshot!.game,
     i = current(g),
     n = eligible(g)
-  const poll=snapshot!.poll
-  const counts=n&&poll&&poll.over===n.over&&poll.cycle===n.cycle&&poll.innings===n.innings?poll.counts:[0,0,0]
-  const votes=counts.reduce((a,b)=>a+b,0)
+  const poll = snapshot!.poll
+  const counts =
+    n && poll && poll.over === n.over && poll.cycle === n.cycle && poll.innings === n.innings
+      ? poll.counts
+      : [0, 0, 0]
+  const votes = counts.reduce((a, b) => a + b, 0)
   const selected = predictions.find(
     (p) => n && p.cycle === n.cycle && p.innings === n.innings && p.over === n.over,
   )
@@ -169,7 +180,7 @@ export function Predict({ live, login }: Props) {
             ?
           </p>
           <div className="options">
-            {buckets.map((bucket,index) => (
+            {buckets.map((bucket, index) => (
               <button
                 key={bucket}
                 onClick={() => predict(bucket)}
@@ -177,11 +188,15 @@ export function Predict({ live, login }: Props) {
                 className={selected?.bucket === bucket ? 'picked' : ''}
               >
                 {bucket.replace('-', '–')}
-                {votes>0&&<small>{Math.round(counts[index]*100/votes)}%</small>}
+                {votes > 0 && <small>{Math.round((counts[index] * 100) / votes)}%</small>}
               </button>
             ))}
           </div>
-          {votes>0&&<div className="consensus">{votes} fan {votes===1?'pick':'picks'} · Live split</div>}
+          {votes > 0 && (
+            <div className="consensus">
+              {votes} fan {votes === 1 ? 'pick' : 'picks'} · Live split
+            </div>
+          )}
         </>
       ) : (
         <p>Final over in progress. Predictions reopen next match.</p>
@@ -211,7 +226,11 @@ export function Predict({ live, login }: Props) {
       </div>
       {settled && (
         <div className="earned">
-          <span>Over {settled.over} · Picked {settled.bucket}{settled.actual!=null?' · Scored '+settled.actual:''}</span><strong>+{settled.points} pts</strong>
+          <span>
+            Over {settled.over} · Picked {settled.bucket}
+            {settled.actual != null ? ' · Scored ' + settled.actual : ''}
+          </span>
+          <strong>+{settled.points} pts</strong>
         </div>
       )}
       {error && (
@@ -240,14 +259,15 @@ export function Fans({
   live,
   login,
   ask,
-  switchTab,replay,
-}: Props & { ask: boolean; switchTab: (ask: boolean) => void; replay:(seq:number)=>void }) {
+  switchTab,
+  replay,
+}: Props & { ask: boolean; switchTab: (ask: boolean) => void; replay: (seq: number) => void }) {
   const { messages, user, status } = live
   const [chat, setChat] = useState(''),
     [question, setQuestion] = useState(''),
     [error, setError] = useState('')
-  const [speaking,speak]=useState<number|null>(null)
-  const [language,setLanguage]=useState('en-IN')
+  const [speaking, speak] = useState<number | null>(null)
+  const [language, setLanguage] = useState('en-IN')
   const [qa, setQa] = useState<{ question: string; answer: string; asOf: number }[]>([])
   const [busy, setBusy] = useState(false),
     [listening, setListening] = useState(false)
@@ -268,23 +288,38 @@ export function Fans({
     if (el && follow.current) el.scrollTop = el.scrollHeight
     else if (!ask) setUnread((n) => n + 1)
   }, [messages.at(-1)?.id, qa, ask, busy])
-  function readAnswer(text:string,id:number){
+  function readAnswer(text: string, id: number) {
+    window.dispatchEvent(new Event('kb-stop-audio'))
     speechSynthesis.cancel()
-    if(speaking===id){speak(null);return}
-    const utterance=new SpeechSynthesisUtterance(text)
-    utterance.lang='en-IN'
-    utterance.onend=()=>speak(old=>old===id?null:old)
-    utterance.onerror=event=>{if(!['interrupted','canceled'].includes(event.error))setError('Audio playback is unavailable on this device.');speak(old=>old===id?null:old)}
+    if (speaking === id) {
+      speak(null)
+      return
+    }
+    const utterance = new SpeechSynthesisUtterance(text)
+    utterance.lang = 'en-IN'
+    utterance.onend = () => speak((old) => (old === id ? null : old))
+    utterance.onerror = (event) => {
+      if (!['interrupted', 'canceled'].includes(event.error))
+        setError('Audio playback is unavailable on this device.')
+      speak((old) => (old === id ? null : old))
+    }
     speak(id)
     speechSynthesis.speak(utterance)
   }
-  useEffect(()=>{if(!ask){window.speechSynthesis?.cancel();speak(null)}},[ask])
+  useEffect(() => {
+    if (!ask) {
+      window.speechSynthesis?.cancel()
+      speak(null)
+    }
+  }, [ask])
   function mic() {
     if (listening) {
       voice.current?.abort()
       return
     }
     if (!Speech) return
+    window.dispatchEvent(new Event('kb-stop-audio'))
+    window.speechSynthesis?.cancel()
     setError('')
     const r = (voice.current = new Speech())
     r.lang = language
@@ -300,11 +335,14 @@ export function Fans({
       setListening(false)
     }
   }
-  async function react(reaction:Reaction){
-    if(!user)return login()
+  async function react(reaction: Reaction) {
+    if (!user) return login()
     setError('')
-    try{await api(path+'/reactions',{reaction,cycle:live.snapshot!.game.cycle})}
-    catch(e){setError((e as Error).message)}
+    try {
+      await api(path + '/reactions', { reaction, cycle: live.snapshot!.game.cycle })
+    } catch (e) {
+      setError((e as Error).message)
+    }
   }
   async function send(value: string) {
     if (!ask && !user) return login()
@@ -357,13 +395,19 @@ export function Fans({
               <div className="prompts">
                 <Sparkles />
                 <h3>Ask about this match</h3>
-                {['Who is the top scorer?', live.snapshot!.game.innings.length===2?'How many runs are needed?':'What is the run rate?',live.snapshot!.balls.some(b=>b.isWicket)?'Who took the last wicket?':'How many sixes so far?'].map(
-                  (q) => (
-                    <button key={q} disabled={busy || status !== 'Live'} onClick={() => send(q)}>
-                      {q}
-                    </button>
-                  ),
-                )}
+                {[
+                  'Who is the top scorer?',
+                  live.snapshot!.game.innings.length === 2
+                    ? 'How many runs are needed?'
+                    : 'What is the run rate?',
+                  live.snapshot!.balls.some((b) => b.isWicket)
+                    ? 'Who took the last wicket?'
+                    : 'How many sixes so far?',
+                ].map((q) => (
+                  <button key={q} disabled={busy || status !== 'Live'} onClick={() => send(q)}>
+                    {q}
+                  </button>
+                ))}
               </div>
             )}
             {qa.map((p, k) => (
@@ -371,8 +415,18 @@ export function Fans({
                 <strong>{p.question}</strong>
                 <p>{p.answer}</p>
                 <div className="answer-controls">
-                  <button className="link" onClick={()=>replay(p.asOf)}><PlayCircle size={16}/>Through ball #{p.asOf}</button>
-                  {'speechSynthesis' in window&&<button aria-label={speaking===k?'Stop playback':'Read answer aloud'} onClick={()=>readAnswer(p.answer,k)}>{speaking===k?<Square size={16}/>:<Volume2 size={17}/>}</button>}
+                  <button className="link" onClick={() => replay(p.asOf)}>
+                    <PlayCircle size={16} />
+                    Through ball #{p.asOf}
+                  </button>
+                  {'speechSynthesis' in window && (
+                    <button
+                      aria-label={speaking === k ? 'Stop playback' : 'Read answer aloud'}
+                      onClick={() => readAnswer(p.answer, k)}
+                    >
+                      {speaking === k ? <Square size={16} /> : <Volume2 size={17} />}
+                    </button>
+                  )}
                 </div>
               </article>
             ))}
@@ -407,13 +461,21 @@ export function Fans({
           </div>
         )}
       </div>
-      {!ask&&<div className="reactions" aria-label="Match reactions" role="group">
-         {reactionNames.map((r,j)=>{
-           const Icon=[HandHeart,Flame,ThumbsUp][j]
-           const n=live.snapshot!.cheers?.[r]||0
-           return <button key={r} disabled={status!=='Live'} onClick={()=>react(r)}><Icon size={17}/>{r}<strong key={n}>{n}</strong></button>
-         })}
-      </div>}
+      {!ask && (
+        <div className="reactions" aria-label="Match reactions" role="group">
+          {reactionNames.map((r, j) => {
+            const Icon = [HandHeart, Flame, ThumbsUp][j]
+            const n = live.snapshot!.cheers?.[r] || 0
+            return (
+              <button key={r} disabled={status !== 'Live'} onClick={() => react(r)}>
+                <Icon size={17} />
+                {r}
+                <strong key={n}>{n}</strong>
+              </button>
+            )
+          })}
+        </div>
+      )}
       {unread > 0 && !ask && (
         <button
           className="link"
@@ -430,9 +492,23 @@ export function Fans({
           {error}
         </div>
       )}
-      {ask&&Speech&&<div className="voice-lang">
-      <label>Voice input <select aria-label="Voice input language" disabled={listening} value={language} onChange={e=>setLanguage(e.target.value)}><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option></select></label><span>Answers in English</span>
-      </div>}
+      {ask && Speech && (
+        <div className="voice-lang">
+          <label>
+            Voice input{' '}
+            <select
+              aria-label="Voice input language"
+              disabled={listening}
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+            >
+              <option value="en-IN">English</option>
+              <option value="hi-IN">हिन्दी</option>
+            </select>
+          </label>
+          <span>Answers in English</span>
+        </div>
+      )}
       <form
         className="composer"
         onSubmit={(e) => {

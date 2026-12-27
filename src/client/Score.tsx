@@ -1,5 +1,13 @@
 import { memo, useState, useEffect, useRef } from 'react'
-import { Activity, ChartNoAxesColumn, ChevronDown, PlayCircle, Radio, Trophy, Sparkles } from 'lucide-react'
+import {
+  Activity,
+  ChartNoAxesColumn,
+  ChevronDown,
+  PlayCircle,
+  Radio,
+  Trophy,
+  Sparkles,
+} from 'lucide-react'
 import {
   current,
   overs,
@@ -12,7 +20,8 @@ import {
   type Rank,
   type User,
 } from '../shared/cricket'
-import {Player,type PlayerSelection} from './Player'
+import { AudioFeed } from './AudioFeed'
+import { Player, type PlayerSelection } from './Player'
 import type { Snapshot } from './live'
 export const Stadium = memo(function Stadium() {
   return (
@@ -139,18 +148,27 @@ export function Flag({ team }: { team: number }) {
     </svg>
   )
 }
-export function Banner({ game: g, status, last }: { game: Game; status: string;last?:Ball }) {
+export function Banner({ game: g, status, last }: { game: Game; status: string; last?: Ball }) {
   const i = current(g),
     first = g.innings[0],
     chase = g.innings.length === 2,
     need = first.runs + 1 - i.runs
-  const [event,setEvent]=useState('')
-  useEffect(()=>{
-    if(!last||status!=='Live'||(!last.isWicket&&last.runs<4)||Date.now()-last.timestamp>2000)return
+  const [event, setEvent] = useState('')
+  useEffect(() => {
+    if (
+      !last ||
+      status !== 'Live' ||
+      (!last.isWicket && last.runs < 4) ||
+      Date.now() - last.timestamp > 2000
+    )
+      return
     setEvent(last.outcome)
-    const id=setTimeout(()=>setEvent(''),1500)
-    return ()=>{clearTimeout(id);setEvent('')}
-  },[last?.seq,status])
+    const id = setTimeout(() => setEvent(''), 1500)
+    return () => {
+      clearTimeout(id)
+      setEvent('')
+    }
+  }, [last?.seq, status])
   const banner = useRef<HTMLElement>(null)
   const [compact, setCompact] = useState(false)
   useEffect(() => {
@@ -218,7 +236,15 @@ export function Banner({ game: g, status, last }: { game: Game; status: string;l
               </div>
             )
           })}
-          <div className="versus">{event?<span key={last?.seq} className={'big-event c'+event}>{event}</span>:'vs'}</div>
+          <div className="versus">
+            {event ? (
+              <span key={last?.seq} className={'big-event c' + event}>
+                {event}
+              </span>
+            ) : (
+              'vs'
+            )}
+          </div>
         </div>
         <div className="situation" role="status">
           {g.result ||
@@ -230,10 +256,12 @@ export function Banner({ game: g, status, last }: { game: Game; status: string;l
                 (need !== 1 ? 's' : '') +
                 ' from ' +
                 (30 - i.legalBalls) +
-                ' balls'
+                (i.legalBalls === 29 ? ' ball' : ' balls')
               : first.done
                 ? teams[1 - first.team] + ' need ' + (i.runs + 1) + ' to win'
-                : i.partnership&&i.legalBalls>5 ? 'Partnership · '+i.partnership+' runs' : teams[i.team] + ' won the toss and elected to bat')}
+                : i.legalBalls > 5
+                  ? 'Partnership · ' + i.partnership + (i.partnership === 1 ? ' run' : ' runs')
+                  : teams[i.team] + ' batting first')}
         </div>
         <div className="rates">
           <span>
@@ -261,16 +289,35 @@ export function Banner({ game: g, status, last }: { game: Game; status: string;l
 function Chip({ value }: { value?: Outcome }) {
   return <span className={'chip c' + value}>{value === '0' ? '•' : value}</span>
 }
-function Figures({ i, full = false,balls,replay }: { i: Innings; full?: boolean;balls:Ball[];replay:(seq:number)=>void }) {
-  const [selection,setSelection]=useState<PlayerSelection|null>(null)
-  const details=(name:string,bowling:boolean)=><button className="player-button" onClick={()=>setSelection({name,bowling,deliveries:balls})}>{name}</button>
+function Figures({
+  i,
+  full = false,
+  balls,
+  replay,
+}: {
+  i: Innings
+  full?: boolean
+  balls: Ball[]
+  replay: (seq: number) => void
+}) {
+  const [selection, setSelection] = useState<PlayerSelection | null>(null)
+  const details = (name: string, bowling: boolean) => (
+    <button
+      className="player-button"
+      onClick={() => setSelection({ name, bowling, deliveries: balls })}
+    >
+      {name}
+    </button>
+  )
   const bowl = i.bowl[Math.max(0, i.totals.length - 1)]
   const batters = full
     ? i.bat.filter((p, k) => p.balls || (!i.done && [i.striker, i.other].includes(k)))
     : [i.bat[i.striker], i.bat[i.other]]
   return (
     <div className="figures">
-      {selection&&<Player selection={selection} close={()=>setSelection(null)} replay={replay}/>}
+      {selection && (
+        <Player selection={selection} close={() => setSelection(null)} replay={replay} />
+      )}
       <table>
         <thead>
           <tr>
@@ -286,7 +333,7 @@ function Figures({ i, full = false,balls,replay }: { i: Innings; full?: boolean;
           {batters.map((p) => (
             <tr key={p.name}>
               <th>
-                {details(p.name,false)}
+                {details(p.name, false)}
                 {!i.done && p === i.bat[i.striker] && (
                   <span role="img" className="striker" aria-label="On strike">
                     {' '}
@@ -317,7 +364,7 @@ function Figures({ i, full = false,balls,replay }: { i: Innings; full?: boolean;
         <tbody>
           {(full ? i.bowl.filter((p) => p.balls || p.runs) : [bowl]).map((p) => (
             <tr key={p.name}>
-              <th>{details(p.name,true)}</th>
+              <th>{details(p.name, true)}</th>
               <td>{overs(p.balls)}</td>
               <td>{p.runs}</td>
               <td>{p.wickets}</td>
@@ -329,7 +376,15 @@ function Figures({ i, full = false,balls,replay }: { i: Innings; full?: boolean;
     </div>
   )
 }
-export function Feed({ snapshot: { game, balls },onReplay }: { snapshot: Snapshot;onReplay:(n:number)=>void }) {
+export function Feed({
+  snapshot: { game, balls },
+  onReplay,
+  live,
+}: {
+  snapshot: Snapshot
+  live: boolean
+  onReplay: (n: number) => void
+}) {
   const i = current(game),
     list = balls.filter((b) => b.innings === game.innings.length && b.over === i.totals.length)
   const [filter, setFilter] = useState('All balls')
@@ -340,7 +395,7 @@ export function Feed({ snapshot: { game, balls },onReplay }: { snapshot: Snapsho
     <>
       <section className="panel">
         <div className="this-over">
-          <strong>{i.freeHit?<span className="free-hit">Free hit</span>:"This over"}</strong>
+          <strong>{i.freeHit ? <span className="free-hit">Free hit</span> : 'This over'}</strong>
           <div className="chips">
             {list.map((b) => (
               <Chip value={b.outcome} key={b.seq} />
@@ -351,7 +406,7 @@ export function Feed({ snapshot: { game, balls },onReplay }: { snapshot: Snapsho
           </div>
           <span>{i.totals.at(-1)} runs</span>
         </div>
-        <Figures i={i} balls={balls} replay={onReplay}/>
+        <Figures i={i} balls={balls} replay={onReplay} />
       </section>
       <section className="panel feed" tabIndex={0} aria-label="Ball by ball">
         <div className="panel-title">
@@ -359,18 +414,21 @@ export function Feed({ snapshot: { game, balls },onReplay }: { snapshot: Snapsho
             <Radio />
             Ball by ball
           </h2>
-          <label>
-            <select
-              aria-label="Filter deliveries"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            >
-              <option>All balls</option>
-              <option>Boundaries</option>
-              <option>Wickets</option>
-            </select>
-            <ChevronDown size={14} />
-          </label>
+          <div className="feed-tools">
+            <AudioFeed ball={balls.at(-1)} live={live} />
+            <label>
+              <select
+                aria-label="Filter deliveries"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              >
+                <option>All balls</option>
+                <option>Boundaries</option>
+                <option>Wickets</option>
+              </select>
+              <ChevronDown size={14} />
+            </label>
+          </div>
         </div>
         {visible.map((b) => (
           <Delivery key={b.seq} b={b} onReplay={onReplay} />
@@ -380,7 +438,7 @@ export function Feed({ snapshot: { game, balls },onReplay }: { snapshot: Snapsho
     </>
   )
 }
-function Delivery({ b,onReplay }: { b: Ball;onReplay:(n:number)=>void }) {
+function Delivery({ b, onReplay }: { b: Ball; onReplay: (n: number) => void }) {
   return (
     <article className="delivery">
       <time>
@@ -393,11 +451,24 @@ function Delivery({ b,onReplay }: { b: Ball;onReplay:(n:number)=>void }) {
         </strong>
         <p>{b.commentary}</p>
       </div>
-      <button className="review-ball" onClick={()=>onReplay(b.seq)} aria-label={'Replay ball '+b.seq+' · '+b.score.runs+'/'+b.score.wickets} title="Replay this delivery"><PlayCircle size={15}/>{b.score.runs}/{b.score.wickets}</button>
+      <button
+        className="review-ball"
+        onClick={() => onReplay(b.seq)}
+        aria-label={'Replay ball ' + b.seq + ' · ' + b.score.runs + '/' + b.score.wickets}
+        title="Replay this delivery"
+      >
+        <PlayCircle size={15} />
+        {b.score.runs}/{b.score.wickets}
+      </button>
     </article>
   )
 }
-export function Scorecard({ game, summary,balls,replay }: Snapshot&{replay:(seq:number)=>void}) {
+export function Scorecard({
+  game,
+  summary,
+  balls,
+  replay,
+}: Snapshot & { replay: (seq: number) => void }) {
   return (
     <>
       {summary && (
@@ -416,7 +487,7 @@ export function Scorecard({ game, summary,balls,replay }: Snapshot&{replay:(seq:
           </ol>
         </section>
       )}
-      {game.innings.map((i,innings) => (
+      {game.innings.map((i, innings) => (
         <section key={i.team} className="panel">
           <div className="panel-title">
             <h2>
@@ -427,14 +498,30 @@ export function Scorecard({ game, summary,balls,replay }: Snapshot&{replay:(seq:
               {i.runs}/{i.wickets} ({overs(i.legalBalls)})
             </strong>
           </div>
-          <Figures i={i} full balls={balls} replay={replay}/>
+          <Figures i={i} full balls={balls} replay={replay} />
           <div className="extras">
-           Extras <b>{i.extras}</b> · {balls.filter(b=>b.innings===innings+1&&b.outcome==='Wd').length} wides · {balls.filter(b=>b.innings===innings+1&&b.outcome==='Nb').length} no-balls
+            Extras <b>{i.extras}</b> ·{' '}
+            {balls.filter((b) => b.innings === innings + 1 && b.outcome === 'Wd').length} wides ·{' '}
+            {balls.filter((b) => b.innings === innings + 1 && b.outcome === 'Nb').length} no-balls
           </div>
-          {i.wickets>0&&<div className="fall"><h3>Fall of wickets</h3>
-          {balls.filter(b=>b.innings===innings+1&&b.isWicket).map(b=><button key={b.seq} onClick={()=>replay(b.seq)}>
-            <span className="chip cW">W</span><strong>{b.score.runs}/{b.score.wickets}</strong>{b.batter}<span>{b.score.overs} ov</span><PlayCircle size={17}/>
-          </button>)}</div>}
+          {i.wickets > 0 && (
+            <div className="fall">
+              <h3>Fall of wickets</h3>
+              {balls
+                .filter((b) => b.innings === innings + 1 && b.isWicket)
+                .map((b) => (
+                  <button key={b.seq} onClick={() => replay(b.seq)}>
+                    <span className="chip cW">W</span>
+                    <strong>
+                      {b.score.runs}/{b.score.wickets}
+                    </strong>
+                    {b.batter}
+                    <span>{b.score.overs} ov</span>
+                    <PlayCircle size={17} />
+                  </button>
+                ))}
+            </div>
+          )}
           <div className="panel-title">
             <h2>
               <ChartNoAxesColumn />
@@ -455,7 +542,15 @@ export function Scorecard({ game, summary,balls,replay }: Snapshot&{replay:(seq:
     </>
   )
 }
-export function Leaderboard({ ranks, user,allTime }: { ranks: Rank[]; user: User | null;allTime:boolean }) {
+export function Leaderboard({
+  ranks,
+  user,
+  allTime,
+}: {
+  ranks: Rank[]
+  user: User | null
+  allTime: boolean
+}) {
   return (
     <section className="panel board">
       <div className="panel-title">
@@ -463,7 +558,7 @@ export function Leaderboard({ ranks, user,allTime }: { ranks: Rank[]; user: User
           <Trophy />
           Leaderboard
         </h2>
-        <span>{allTime?'All matches':'Current match'}</span>
+        <span>{allTime ? 'All matches' : 'Current match'}</span>
       </div>
       {ranks.length ? (
         <table>

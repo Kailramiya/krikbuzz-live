@@ -1,4 +1,4 @@
-import {recap,type Recap} from '../shared/analysis'
+import { recap, type Recap } from '../shared/analysis'
 import { useEffect, useState } from 'react'
 import {
   deliver,
@@ -8,7 +8,9 @@ import {
   type Rank,
   type Prediction,
   type Chat,
-  type Summary,type Poll,type Cheers,
+  type Summary,
+  type Poll,
+  type Cheers,
 } from '../shared/cricket'
 export const path = '/api/matches/demo'
 export function getToken() {
@@ -32,7 +34,14 @@ export async function api<T>(endpoint: string, data?: object): Promise<T> {
     )
   return body as T
 }
-export type Snapshot = { game: Game; balls: Ball[]; ai: boolean; summary?: Summary; poll?:Poll|null;cheers?:Cheers }
+export type Snapshot = {
+  game: Game
+  balls: Ball[]
+  ai: boolean
+  summary?: Summary
+  poll?: Poll | null
+  cheers?: Cheers
+}
 function cached(): Snapshot | null {
   try {
     return JSON.parse(localStorage.getItem('kb-score-v1') || 'null')
@@ -41,7 +50,7 @@ function cached(): Snapshot | null {
   }
 }
 export function useLive() {
-  const [missed,setMissed]=useState<Recap|null>(null)
+  const [missed, setMissed] = useState<Recap | null>(null)
   const [snapshot, setSnapshot] = useState(cached),
     [status, setStatus] = useState('Connecting')
   const [messages, setMessages] = useState<Chat[]>([]),
@@ -51,21 +60,25 @@ export function useLive() {
   const [result, setResult] = useState(''),
     [error, setError] = useState('')
   function refreshPredictions() {
-    const token=getToken()
+    const token = getToken()
     if (token)
       api<{ predictions: Prediction[] }>(path + '/predictions/me')
-        .then((r) => {if(token===getToken())setPredictions(r.predictions)})
+        .then((r) => {
+          if (token === getToken()) setPredictions(r.predictions)
+        })
         .catch(() => {})
   }
   useEffect(() => {
-    let syncing=true,seenLive=false
-    const backlog:Ball[]=[]
+    const offlineStart = !navigator.onLine ? cached() : null
+    let syncing = true,
+      seenLive = !!offlineStart
+    const backlog: Ball[] = []
     let disposed = false,
       ws: WebSocket | undefined,
       retry = 0,
       timer = 0,
       alive = Date.now(),
-      snap: Snapshot | null = null,
+      snap: Snapshot | null = offlineStart,
       notice = 0
     function store(s: Snapshot) {
       snap = s
@@ -90,6 +103,7 @@ export function useLive() {
       if (getToken())
         api<{ user: User }>('/api/auth/me')
           .then((r) => {
+            if (!getToken()) return
             setUser(r.user)
             refreshPredictions()
           })
@@ -108,25 +122,45 @@ export function useLive() {
           ws?.close()
           return
         }
-        if(syncing&&seenLive)backlog.push(m)
+        if (syncing && seenLive) backlog.push(m)
         const newCycle = m.cycle !== snap.game.cycle
         const game = structuredClone(snap.game)
         deliver(game, m.outcome, m.timestamp)
-        store({ ...snap, game, cheers:newCycle?undefined:snap.cheers, balls: [...snap.balls.filter((b) => b.cycle === m.cycle), m] })
-        if (newCycle) {
+        const next: Snapshot = {
+          ...snap,
+          game,
+          cheers: newCycle ? undefined : snap.cheers,
+          balls: [...snap.balls.filter((b) => b.cycle === m.cycle), m],
+        }
+        // Keep replay in memory until the server confirms the cursor.
+        if (syncing) snap = next
+        else store(next)
+        if (newCycle && !syncing) {
           setRanks([])
           refreshPredictions()
         }
       } else if (m.type === 'sync_complete') {
-        store({ ...snap, game: m.game, ai: m.ai, summary: m.summary,poll:m.poll,cheers:m.cheers })
-        if(backlog.length){setMissed(recap(backlog));backlog.length=0}
-        seenLive=true;syncing=false
+        store({
+          ...snap,
+          game: m.game,
+          ai: m.ai,
+          summary: m.summary,
+          poll: m.poll,
+          cheers: m.cheers,
+        })
+        if (backlog.length) {
+          setMissed(recap(backlog))
+          backlog.length = 0
+        }
+        seenLive = true
+        syncing = false
         retry = 0
         setStatus('Live')
         setError('')
         hydrate()
-      } else if(m.type==='poll')store({...snap,poll:m.poll})
-      else if(m.type==='reaction'&&m.cycle===snap.game.cycle)store({...snap,cheers:m.cheers})
+      } else if (m.type === 'poll') store({ ...snap, poll: m.poll })
+      else if (m.type === 'reaction' && m.cycle === snap.game.cycle)
+        store({ ...snap, cheers: m.cheers })
       else if (m.type === 'chat')
         setMessages((old) => (old.some((a) => a.id === m.id) ? old : [...old.slice(-59), m]))
       else if (m.type === 'leaderboard') setRanks(m.leaderboard)
@@ -164,7 +198,7 @@ export function useLive() {
           store(s)
           snap = s
         }
-        syncing=true
+        syncing = true
         setStatus('Syncing')
         const socket = new WebSocket(
           (location.protocol === 'https:' ? 'wss://' : 'ws://') +
@@ -206,7 +240,9 @@ export function useLive() {
     }
   }, [])
   return {
-    missed,setMissed,snapshot,
+    missed,
+    setMissed,
+    snapshot,
     status,
     messages,
     ranks,

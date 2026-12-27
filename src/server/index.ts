@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { Hono } from 'hono'
-import {alertAction,readKeys,sendWicket} from './alerts'
+import { alertAction, readKeys, sendWicket } from './alerts'
 import { z } from 'zod'
 import { Accounts, fail, signup, login, type Secrets } from './auth'
 import { ask, moderate, commentary, variants, summarize, freshLine } from './ai'
@@ -18,7 +18,7 @@ import {
   type Bucket,
   type Outcome,
 } from '../shared/cricket'
-type Env = Secrets & { MATCH: DurableObjectNamespace<Match>; AI?: Ai; VAPID_KEYS?:string }
+type Env = Secrets & { MATCH: DurableObjectNamespace<Match>; AI?: Ai; VAPID_KEYS?: string }
 const interval = 2500
 const prediction = z.object({
   innings: z.number().int(),
@@ -47,7 +47,7 @@ export class Match extends DurableObject<Env> {
   private start = 1
   private lastTime = 0
   private random = roll(crypto.getRandomValues(new Uint32Array(1))[0] || 1)
-  private cheers = {Cheer:0,Fire:0,Clap:0}
+  private cheers = { Cheer: 0, Fire: 0, Clap: 0 }
   private windows = new Map<string, number[]>()
   private library = new Map<Outcome, string[]>()
   private pushKeys = readKeys(this.env.VAPID_KEYS)
@@ -55,13 +55,17 @@ export class Match extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     const db = (this.db = ctx.storage.sql)
-    db.exec('CREATE TABLE IF NOT EXISTS alerts(endpoint TEXT PRIMARY KEY, user_id TEXT, cycle INTEGER, subscription TEXT)')
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS alerts(endpoint TEXT PRIMARY KEY, user_id TEXT, cycle INTEGER, subscription TEXT)',
+    )
     this.accounts = new Accounts(db, env)
     db.exec('CREATE TABLE IF NOT EXISTS balls(seq INTEGER PRIMARY KEY, start INTEGER, data TEXT)')
     db.exec(
       "CREATE TABLE IF NOT EXISTS predictions(user_id TEXT,cycle INTEGER,innings INTEGER, over INTEGER,bucket TEXT,points INTEGER DEFAULT 0,status TEXT DEFAULT 'pending',PRIMARY KEY(user_id,cycle,innings,over))",
     )
-    db.exec('CREATE TABLE IF NOT EXISTS over_results(cycle INTEGER, innings INTEGER,over INTEGER,total INTEGER,seq INTEGER, PRIMARY KEY(cycle,innings,over)) WITHOUT ROWID')
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS over_results(cycle INTEGER, innings INTEGER,over INTEGER,total INTEGER,seq INTEGER, PRIMARY KEY(cycle,innings,over)) WITHOUT ROWID',
+    )
     db.exec('CREATE INDEX IF NOT EXISTS by_over ON predictions(cycle,innings,over,status)')
     db.exec(
       'CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY, user_id TEXT,text TEXT,timestamp INTEGER)',
@@ -88,20 +92,25 @@ export class Match extends DurableObject<Env> {
       .toArray()
       .map((row) => JSON.parse(row.data) as Ball)
   }
-  private poll(){
-    const n=eligible(this.game)
-    if(!n)return null
-    const counts=[0,0,0]
-    for (const r of this.db.exec<{bucket:Bucket,n:number}>('SELECT bucket,count(*) n FROM predictions WHERE cycle=? AND innings=? AND over=? GROUP BY bucket',n.cycle,n.innings,n.over)){
-      counts[buckets.indexOf(r.bucket)]=r.n
+  private poll() {
+    const n = eligible(this.game)
+    if (!n) return null
+    const counts = [0, 0, 0]
+    for (const r of this.db.exec<{ bucket: Bucket; n: number }>(
+      'SELECT bucket,count(*) n FROM predictions WHERE cycle=? AND innings=? AND over=? GROUP BY bucket',
+      n.cycle,
+      n.innings,
+      n.over,
+    )) {
+      counts[buckets.indexOf(r.bucket)] = r.n
     }
-    return {...n,counts}
+    return { ...n, counts }
   }
-  private leaderboard(all=false) {
+  private leaderboard(all = false) {
     return this.db
       .exec(
-        `SELECT u.id,u.name,sum(p.points) points,count(*) total,sum(p.points=10) correct FROM predictions p JOIN users u ON u.id=p.user_id WHERE ${all?'':'cycle=? AND '}status='settled' GROUP BY user_id ORDER BY points DESC,correct DESC,min(p.rowid)`,
-        ...(all?[]:[this.game.cycle]),
+        `SELECT u.id,u.name,sum(p.points) points,count(*) total,sum(p.points=10) correct FROM predictions p JOIN users u ON u.id=p.user_id WHERE ${all ? '' : 'cycle=? AND '}status='settled' GROUP BY user_id ORDER BY points DESC,correct DESC,min(p.rowid)`,
+        ...(all ? [] : [this.game.cycle]),
       )
       .toArray()
   }
@@ -143,7 +152,8 @@ export class Match extends DurableObject<Env> {
       innings: this.game.innings.length,
       over: current(this.game).totals.length,
       nextPrediction: eligible(this.game),
-      poll:this.poll(),cheers:this.cheers,
+      poll: this.poll(),
+      cheers: this.cheers,
       game: this.game,
       serverTime: Date.now(),
       ai: !!this.env.AI,
@@ -178,19 +188,34 @@ export class Match extends DurableObject<Env> {
     )
     this.broadcast({ type: 'commentary', ballSeq: b.seq, commentary: line })
   }
-  private async notifyWickets(b: Ball,team:number){
-    const keys=this.pushKeys
-    if(!keys)return
-    const rows=this.db.exec<{endpoint:string,subscription:string}>('SELECT endpoint,subscription FROM alerts WHERE cycle=?',b.cycle).toArray()
+  private async notifyWickets(b: Ball, team: number) {
+    const keys = this.pushKeys
+    if (!keys) return
+    const rows = this.db
+      .exec<{ endpoint: string; subscription: string }>(
+        'SELECT endpoint,subscription FROM alerts WHERE cycle=?',
+        b.cycle,
+      )
+      .toArray()
     // Keep push fan-out separate from scoring and within the connection budget.
-    for(let n=0;n<rows.length;n+=4){
-      const results=await Promise.allSettled(rows.slice(n,n+4).map(async row=>{
-        const status=await sendWicket(keys.priv,JSON.parse(row.subscription),b,team,'https://krikbuzz-live-app.aman-matchday.workers.dev/')
+    for (let n = 0; n < rows.length; n += 4) {
+      const results = await Promise.allSettled(
+        rows.slice(n, n + 4).map(async (row) => {
+          const status = await sendWicket(
+            keys.priv,
+            JSON.parse(row.subscription),
+            b,
+            team,
+            'https://krikbuzz-live-app.aman-matchday.workers.dev/',
+          )
 
-        if(status===404||status===410)this.db.exec('DELETE FROM alerts WHERE endpoint=? AND cycle=?',row.endpoint,b.cycle)
-        else if(status>=400)console.warn('Wicket notification unavailable',status)
-      }))
-      for(const r of results)if(r.status==='rejected')console.warn('Wicket delivery error',r.reason?.name)
+          if (status === 404 || status === 410)
+            this.db.exec('DELETE FROM alerts WHERE endpoint=? AND cycle=?', row.endpoint, b.cycle)
+          else if (status >= 400) console.warn('Wicket notification unavailable', status)
+        }),
+      )
+      for (const r of results)
+        if (r.status === 'rejected') console.warn('Wicket delivery error', r.reason?.name)
     }
   }
   private tick() {
@@ -205,7 +230,14 @@ export class Match extends DurableObject<Env> {
       this.db.exec('INSERT INTO balls VALUES(?,?,?)', b.seq, start, JSON.stringify(b))
       if (b.overEnd) {
         const total = i.totals[b.over - 1]
-        this.db.exec('INSERT INTO over_results VALUES(?,?,?,?,?)',b.cycle,b.innings,b.over,total,b.seq)
+        this.db.exec(
+          'INSERT INTO over_results VALUES(?,?,?,?,?)',
+          b.cycle,
+          b.innings,
+          b.over,
+          total,
+          b.seq,
+        )
         for (const bucket of buckets) {
           this.db.exec(
             "UPDATE predictions SET points=?,status='settled' WHERE cycle=? AND innings=? AND over=? AND bucket=? AND status='pending'",
@@ -229,13 +261,13 @@ export class Match extends DurableObject<Env> {
     this.start = start
     this.lastTime = b.timestamp
     if (start === b.seq) {
-      this.cheers={Cheer:0,Fire:0,Clap:0}
+      this.cheers = { Cheer: 0, Fire: 0, Clap: 0 }
       this.broadcast({ type: 'match_start', cycle: b.cycle })
     }
     this.broadcast(b)
-    if(b.ball===1||b.inningsEnd)this.broadcast({type:'poll',poll:this.poll()})
-    if(start===b.seq)this.db.exec('DELETE FROM alerts WHERE cycle<?',b.cycle)
-    if(b.isWicket)this.ctx.waitUntil(this.notifyWickets(b,i.team))
+    if (b.ball === 1 || b.inningsEnd) this.broadcast({ type: 'poll', poll: this.poll() })
+    if (start === b.seq) this.db.exec('DELETE FROM alerts WHERE cycle<?', b.cycle)
+    if (b.isWicket) this.ctx.waitUntil(this.notifyWickets(b, i.team))
     if (b.overEnd) {
       this.broadcast({
         type: 'prediction_result',
@@ -343,38 +375,51 @@ export class Match extends DurableObject<Env> {
     app.get('/api/matches', (c) => c.json({ matches: [this.snapshot()] }))
     const path = '/api/matches/demo'
     app.get(path, (c) => c.json({ ...this.snapshot(), balls: this.balls(this.start - 1) }))
-    app.get(path+'/alerts',c=>c.json({publicKey:this.pushKeys?.pub||null}))
-    app.post(path+'/alerts',async c=>{
-      const user=await this.accounts.session(c.req.raw)
-      if(!user)return fail('Sign in to manage wicket alerts',401)
-      const limited=this.limit('alerts:'+user.id,12,60000)
-      if(limited)return limited
-      const input=alertAction.safeParse(await body(c.req.raw))
-      if(!input.success)return fail('Unsupported browser push subscription')
-      const data=input.data
-      if(data.action==='disable'){
-        this.db.exec('DELETE FROM alerts WHERE endpoint=? AND user_id=?',data.endpoint,user.id)
-        return c.json({enabled:false})
+    app.get(path + '/alerts', (c) => c.json({ publicKey: this.pushKeys?.pub || null }))
+    app.post(path + '/alerts', async (c) => {
+      const user = await this.accounts.session(c.req.raw)
+      if (!user) return fail('Sign in to manage wicket alerts', 401)
+      const limited = this.limit('alerts:' + user.id, 12, 60000)
+      if (limited) return limited
+      const input = alertAction.safeParse(await body(c.req.raw))
+      if (!input.success) return fail('Unsupported browser push subscription')
+      const data = input.data
+      if (data.action === 'disable') {
+        this.db.exec('DELETE FROM alerts WHERE endpoint=? AND user_id=?', data.endpoint, user.id)
+        return c.json({ enabled: false })
       }
-      if(!this.pushKeys)return fail('Push is not configured',503)
-      if(this.game.result||data.cycle!==this.game.cycle)return fail('This match ended. Enable alerts for the next one.',409)
-      if(this.db.exec<{n:number}>('SELECT count(*) n FROM alerts').one().n>=40)return fail('Alert capacity reached for this demo.',503)
-      this.db.exec('INSERT OR REPLACE INTO alerts VALUES(?,?,?,?)',data.subscription.endpoint,user.id,data.cycle,JSON.stringify(data.subscription))
-      return c.json({enabled:true,cycle:data.cycle})
+      if (!this.pushKeys) return fail('Push is not configured', 503)
+      if (this.game.result || data.cycle !== this.game.cycle)
+        return fail('This match ended. Enable alerts for the next one.', 409)
+      if (this.db.exec<{ n: number }>('SELECT count(*) n FROM alerts').one().n >= 40)
+        return fail('Alert capacity reached for this demo.', 503)
+      this.db.exec(
+        'INSERT OR REPLACE INTO alerts VALUES(?,?,?,?)',
+        data.subscription.endpoint,
+        user.id,
+        data.cycle,
+        JSON.stringify(data.subscription),
+      )
+      return c.json({ enabled: true, cycle: data.cycle })
     })
     // Each logged delivery carries its cycle's first sequence, so a shared
     // moment needs two indexed seeks regardless of the age of the match.
-    app.get(path+'/moments/:seq',c=>{
-      const seq=Number(c.req.param('seq'))
-      if(!Number.isSafeInteger(seq)||seq<1)return fail('Invalid delivery')
-      const anchor=this.db.exec<{start:number}>('SELECT start FROM balls WHERE seq=?',seq).toArray()[0]
-      if(!anchor)return fail('This delivery is not available.',404)
-      const balls:Ball[]=[]
-      for(const row of this.db.exec<{data:string,start:number}>('SELECT start,data FROM balls WHERE seq>=? ORDER BY seq',anchor.start)){
-        if(row.start!==anchor.start)break
+    app.get(path + '/moments/:seq', (c) => {
+      const seq = Number(c.req.param('seq'))
+      if (!Number.isSafeInteger(seq) || seq < 1) return fail('Invalid delivery')
+      const anchor = this.db
+        .exec<{ start: number }>('SELECT start FROM balls WHERE seq=?', seq)
+        .toArray()[0]
+      if (!anchor) return fail('This delivery is not available.', 404)
+      const balls: Ball[] = []
+      for (const row of this.db.exec<{ data: string; start: number }>(
+        'SELECT start,data FROM balls WHERE seq>=? ORDER BY seq',
+        anchor.start,
+      )) {
+        if (row.start !== anchor.start) break
         balls.push(JSON.parse(row.data))
       }
-      return c.json({balls,seq})
+      return c.json({ balls, seq })
     })
     app.get(path + '/balls', (c) => {
       const since = cursor(c.req.raw)
@@ -411,7 +456,9 @@ export class Match extends DurableObject<Env> {
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
       })
     })
-    app.get(path + '/leaderboard', (c) => c.json({ leaderboard: this.leaderboard(c.req.query('scope')==='all') }))
+    app.get(path + '/leaderboard', (c) =>
+      c.json({ leaderboard: this.leaderboard(c.req.query('scope') === 'all') }),
+    )
     app.get(path + '/predictions/me', async (c) => {
       const user = await this.accounts.session(c.req.raw)
       if (!user) return fail('Sign in to continue', 401)
@@ -446,7 +493,7 @@ export class Match extends DurableObject<Env> {
         over,
         bucket,
       )
-      if(result.rowsWritten)this.broadcast({type:'poll',poll:this.poll()})
+      if (result.rowsWritten) this.broadcast({ type: 'poll', poll: this.poll() })
       return result.rowsWritten
         ? c.json({ prediction: { ...next, bucket, points: 0, status: 'pending' } }, 201)
         : fail('Prediction already submitted', 409)
@@ -467,17 +514,24 @@ export class Match extends DurableObject<Env> {
           .reverse(),
       }),
     )
-    app.post(path+'/reactions', async c=>{
-      const user=await this.accounts.session(c.req.raw)
-      if(!user)return fail('Sign in to react',401)
-      const limited=this.limit('react:'+user.id,5,10000)
-      if(limited)return limited
-      const data=z.object({reaction:z.enum(reactionNames),cycle:z.number().int()}).safeParse(await body(c.req.raw))
-      if(!data.success)return fail('Unknown reaction')
-      if(data.data.cycle!==this.game.cycle)return fail('That match has ended.',409)
+    app.post(path + '/reactions', async (c) => {
+      const user = await this.accounts.session(c.req.raw)
+      if (!user) return fail('Sign in to react', 401)
+      const limited = this.limit('react:' + user.id, 5, 10000)
+      if (limited) return limited
+      const data = z
+        .object({ reaction: z.enum(reactionNames), cycle: z.number().int() })
+        .safeParse(await body(c.req.raw))
+      if (!data.success) return fail('Unknown reaction')
+      if (data.data.cycle !== this.game.cycle) return fail('That match has ended.', 409)
       this.cheers[data.data.reaction]++
-      this.broadcast({type:'reaction',cycle:this.game.cycle,reaction:data.data.reaction,cheers:this.cheers})
-      return c.json({cheers:this.cheers})
+      this.broadcast({
+        type: 'reaction',
+        cycle: this.game.cycle,
+        reaction: data.data.reaction,
+        cheers: this.cheers,
+      })
+      return c.json({ cheers: this.cheers })
     })
     app.post(path + '/chat', async (c) => {
       const user = await this.accounts.session(c.req.raw)
@@ -513,9 +567,9 @@ export class Match extends DurableObject<Env> {
       const limited = this.limit('ask:' + c.req.header('CF-Connecting-IP'), 20, 60000)
       if (limited) return limited
       const g = this.game
-      const balls=this.balls(this.start-1)
-      const response=await ask(this.env.AI,data.data.question,g,balls)
-      return c.json({answer:response,asOf:g.seq,cycle:g.cycle})
+      const balls = this.balls(this.start - 1)
+      const response = await ask(this.env.AI, data.data.question, g, balls)
+      return c.json({ answer: response, asOf: g.seq, cycle: g.cycle })
     })
     app.notFound(() => fail('Match or endpoint not found', 404))
   }

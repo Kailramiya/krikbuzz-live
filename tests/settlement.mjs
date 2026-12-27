@@ -37,8 +37,11 @@ const n = snap.nextPrediction
 await Promise.all(
   fans.map((f) => call(match + '/predictions', { ...n, bucket: f.bucket }, f.token)),
 )
-const {poll}=await call(match)
-assert.deepEqual(poll.counts,snap.poll.counts.map(c=>c+1))
+const { poll } = await call(match)
+assert.deepEqual(
+  poll.counts,
+  snap.poll.counts.map((c) => c + 1),
+)
 for (let t = 0; t < 25; t++) {
   const ball = await call(match + '/simulate', {}, admin)
   if (ball.cycle === n.cycle && ball.innings === n.innings && ball.over === n.over && ball.overEnd)
@@ -52,11 +55,11 @@ async function verify() {
   for (const [i, f] of fans.entries()) {
     const p = (await call(match + '/predictions/me', null, f.token)).predictions[0]
     assert.equal(p.status, 'settled')
-    assert.equal(p.actual,total)
-    const moment=await call(match+'/moments/'+p.endSeq)
-    assert.ok(moment.balls.some(b=>b.seq===p.endSeq && b.over===n.over && b.overEnd))
-    const lifetime=await call(match+'/leaderboard?scope=all')
-    assert.equal(lifetime.leaderboard.find(r=>r.id===f.user.id).points,scores[i])
+    assert.equal(p.actual, total)
+    const moment = await call(match + '/moments/' + p.endSeq)
+    assert.ok(moment.balls.some((b) => b.seq === p.endSeq && b.over === n.over && b.overEnd))
+    const lifetime = await call(match + '/leaderboard?scope=all')
+    assert.equal(lifetime.leaderboard.find((r) => r.id === f.user.id).points, scores[i])
     assert.equal(p.points, scores[i])
     assert.equal(leaderboard.find((r) => r.id === f.user.id).points, scores[i])
   }

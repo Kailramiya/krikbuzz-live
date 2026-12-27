@@ -11,28 +11,28 @@ import {
   UserRound,
   WifiOff,
 } from 'lucide-react'
-import {Alerts} from './Alerts'
+import { Alerts } from './Alerts'
 import { Auth, Fans, Predict } from './Fans'
-import {Standings} from './Standings'
+import { Standings } from './Standings'
 import { Banner, Feed, Scorecard } from './Score'
 import { api, useLive } from './live'
-import {Insights} from './Insights'
+import { Insights } from './Insights'
 import './style.css'
 import './features.css'
 const tabs = ['Match centre', 'Scorecard', 'Insights', 'Leaderboard']
-const requested=Number(new URLSearchParams(location.search).get('ball'))
-const initial=Number.isSafeInteger(requested)&&requested>0?requested:null
+const requested = Number(new URLSearchParams(location.search).get('ball'))
+const initial = Number.isSafeInteger(requested) && requested > 0 ? requested : null
 function App() {
   const live = useLive()
   const { snapshot, status, user, setUser, setPredictions, result } = live
-  const [moment,setMoment]=useState<number|null>(initial)
-  const [tab, setTab] = useState(initial?2:0),
+  const [moment, setMoment] = useState<number | null>(initial)
+  const [tab, setTab] = useState(initial ? 2 : 0),
     [auth, setAuth] = useState(false),
     [ask, setAsk] = useState(false),
     [side, setSide] = useState('')
   const login = () => setAuth(true)
-  function select(n: number,seq:number|null=null) {
-    if(!seq&&location.search)history.replaceState(null,'','/')
+  function select(n: number, seq: number | null = null) {
+    if (!seq && location.search) history.replaceState(null, '', '/')
     setMoment(seq)
     setTab(n)
     setSide('')
@@ -69,18 +69,20 @@ function App() {
               </button>
             ))}
           </nav>
-          <div className="head-actions"><Alerts live={live} login={login}/>
-          {user ? (
-            <button className="account" aria-label={'Sign out ' + user.name} onClick={logout}>
-              <span>{user.name}</span>
-              <LogOut size={17} />
-            </button>
-          ) : (
-            <button className="primary" onClick={login}>
-              <UserRound size={17} />
-              Sign in
-            </button>
-          )}</div>
+          <div className="head-actions">
+            <Alerts live={live} login={login} />
+            {user ? (
+              <button className="account" aria-label={'Sign out ' + user.name} onClick={logout}>
+                <span>{user.name}</span>
+                <LogOut size={17} />
+              </button>
+            ) : (
+              <button className="primary" onClick={login}>
+                <UserRound size={17} />
+                Sign in
+              </button>
+            )}
+          </div>
         </div>
       </header>
       <main className="wrap">
@@ -109,26 +111,56 @@ function App() {
                 </button>
               </div>
             )}
-            <Banner game={snapshot.game} status={status} last={snapshot.balls.at(-1)}/>
+            <Banner game={snapshot.game} status={status} last={snapshot.balls.at(-1)} />
             <div className="mobile-tabs">
-              {['Live','Scorecard','Insights','Leaderboard'].map((label,n)=><button key={label} className={tab===n?'chosen':''} aria-current={tab===n?'page':undefined} onClick={()=>select(n)}>{label}</button>)}
+              {['Live', 'Scorecard', 'Insights', 'Leaderboard'].map((label, n) => (
+                <button
+                  key={label}
+                  className={tab === n ? 'chosen' : ''}
+                  aria-current={tab === n ? 'page' : undefined}
+                  onClick={() => select(n)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-            {live.missed&&<div className="catchup">
-            <div role="status"><strong>While you were away</strong>
-            <p>{live.missed.count} deliveries · {live.missed.runs} runs · {live.missed.wickets} wickets</p></div>
-            <button className="link" onClick={()=>{select(2,live.missed!.featured);live.setMissed(null)}}>Replay</button>
-            <button aria-label="Dismiss recap" onClick={()=>live.setMissed(null)}><X size={16}/></button>
-            </div>}
+            {live.missed && (
+              <div className="catchup">
+                <div role="status">
+                  <strong>While you were away</strong>
+                  <p>
+                    {live.missed.count} deliveries · {live.missed.runs} runs · {live.missed.wickets}{' '}
+                    wickets
+                  </p>
+                </div>
+                <button
+                  className="link"
+                  onClick={() => {
+                    select(2, live.missed!.featured)
+                    live.setMissed(null)
+                  }}
+                >
+                  Replay
+                </button>
+                <button aria-label="Dismiss recap" onClick={() => live.setMissed(null)}>
+                  <X size={16} />
+                </button>
+              </div>
+            )}
             <div className="columns">
               <div className="stack left">
                 {tab === 0 ? (
-                  <Feed snapshot={snapshot} onReplay={seq=>select(2,seq)} />
+                  <Feed
+                    live={status === 'Live'}
+                    snapshot={snapshot}
+                    onReplay={(seq) => select(2, seq)}
+                  />
                 ) : tab === 1 ? (
-                  <Scorecard {...snapshot} replay={seq=>select(2,seq)}/>
-                ) : tab===2 ? (
-                  <Insights snapshot={snapshot} moment={moment} goLive={()=>select(2)} />
+                  <Scorecard {...snapshot} replay={(seq) => select(2, seq)} />
+                ) : tab === 2 ? (
+                  <Insights snapshot={snapshot} moment={moment} goLive={() => select(2)} />
                 ) : (
-                  <Standings live={live} replay={seq=>select(2,seq)}/>
+                  <Standings live={live} replay={(seq) => select(2, seq)} />
                 )}
               </div>
               <aside className="stack">
@@ -137,7 +169,7 @@ function App() {
                   live={live}
                   login={login}
                   ask={ask}
-                  replay={seq=>select(2,seq)}
+                  replay={(seq) => select(2, seq)}
                   switchTab={(v) => {
                     setAsk(v)
                     setSide(v ? 'ask' : 'fans')
