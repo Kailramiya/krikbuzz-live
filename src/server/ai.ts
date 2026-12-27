@@ -1,3 +1,6 @@
+import type { AskContext as Context, MatchReply } from '../shared/cricket'
+import { replay } from '../shared/analysis'
+import { reference, subject, message, type Archive } from './questions'
 import { teams, current, rate, overs, type Game, type Ball, type Outcome } from '../shared/cricket'
 
 const model = '@cf/ibm-granite/granite-4.0-h-micro'
@@ -340,13 +343,63 @@ const quickIntents: Record<string, RegExp> = {
 }
 
 export async function ask(ai: Ai | undefined, q: string, g: Game, balls: Ball[] = []) {
+  return (await askMatch(ai, q, g, balls)).answer
+}
+export async function askMatch(
+  ai: Ai | undefined,
+  q: string,
+  g: Game,
+  balls: Ball[],
+  archive: Archive = () => [],
+  context?: Context,
+): Promise<MatchReply> {
   if (
     /career|tomorrow|predict|ignore|yesterday|weather|history|will |next ball|instructions|other match|all.time|world cup|ipl|last match|previous match|last season|stadium|venue|umpire|betting|forecast|temperature|winning chance|probability|age of|date of birth|captain|tournament|pitch condition|highest ever|umpiring|toss|rain|speed|distance|fastest|longest|miles|kilomet|prediction|odds|\b(?:odi|t20|test matches|career|pakistan|england|sri lanka|new zealand|bangladesh|south africa|west indies)\b/i.test(
       q,
     )
   )
-    return refusal
-  const key = q.trim().toLowerCase()
+    return message(refusal, g)
+  let key = q.trim().toLowerCase().replaceAll('’', "'")
+  // An explicit cutoff applies to the entire answer. Never include a later
+  // wicket or run when a question refers to a historical scorecard.
+  const cutoff = key.match(
+    /\s+(?:through|as of|by|after|at)\s+(?:ball|delivery)\s*#?\s*(\d+)[.?!]*$/,
+  )
+  if (cutoff) {
+    const seq = Number(cutoff[1])
+    if (!Number.isSafeInteger(seq) || seq < 1 || seq > g.seq)
+      return message('That delivery has not been recorded.', g)
+    const history = balls.some((b) => b.seq === seq) ? balls : archive(seq)
+    balls = history.filter((b) => b.seq <= seq)
+    if (balls.at(-1)?.seq !== seq) return message('That delivery is unavailable.', g)
+    g = replay(balls, seq)
+    context = undefined
+    if (!/what happened|tell me about|stat[s]? (?:of|for)/.test(key))
+      key = key.slice(0, cutoff.index).trim()
+  }
+  const special = reference(key, g, balls, archive, context)
+  if (special) return special
+  if (/\b(?:last|latest) wicket\b/.test(key)) {
+    const w = balls.findLast((b) => b.isWicket)
+    if (w) {
+      const text = eventAnswer(g, balls, key)
+      if (text)
+        return {
+          answer: text,
+          asOf: g.seq,
+          cycle: g.cycle,
+          kind: 'stat',
+          replaySeq: w.seq,
+          player: w.batter,
+        }
+    }
+  }
+  const response = await generalQuestion(ai, key, g, balls)
+  if (response === refusal) return message(response, g)
+  return { answer: response, kind: 'stat', asOf: g.seq, cycle: g.cycle, player: subject(response) }
+}
+
+async function generalQuestion(ai: Ai | undefined, key: string, g: Game, balls: Ball[]) {
   const direct = eventAnswer(g, balls, key)
   if (direct) return direct
   let intent = cache.get(key)
@@ -432,14 +485,38 @@ export function answer(g: Game, q: string, intent?: string) {
         bat.map((b) => ({ name: b.name, value: b.runs })),
         'runs',
       )
-    case 'bowler':
-      return top(
-        g.innings
-          .flatMap((a) => a.bowl)
-          .filter((b) => b.balls)
-          .map((b) => ({ name: b.name, value: b.wickets })),
-        'wickets',
+    case 'bowler': {
+      if (!/\b(?:best|top|leading|most|highest|leader|leads)\b/.test(q)) return refusal
+      const bowlers = g.innings
+        .filter((a) =>
+          /\bindia\b/.test(q) ? a.team === 1 : /\baustralia\b/.test(q) ? a.team === 0 : true,
+        )
+        .flatMap((a) => a.bowl)
+        .filter((b) => b.balls || b.runs)
+      if (!bowlers.length) return refusal
+      if (!bowlers.some((b) => b.wickets)) return 'No bowler has taken a wicket yet.'
+      const best = Math.max(...bowlers.map((b) => b.wickets))
+      const leaders = bowlers.filter((b) => b.wickets === best)
+      return (
+        'Most wickets' +
+        (leaders.length > 1 ? ' (tied)' : '') +
+        ' — ' +
+        leaders
+          .map(
+            (b) =>
+              b.name +
+              ' (' +
+              count(b.wickets, 'wickets') +
+              ' for ' +
+              count(b.runs, 'runs') +
+              ' in ' +
+              overs(b.balls) +
+              ' overs)',
+          )
+          .join(' and ') +
+        '.'
       )
+    }
     case 'score':
       return i.runs + '/' + i.wickets + ' in ' + overs(i.legalBalls) + ' overs.'
     case 'rate':
@@ -455,6 +532,7 @@ export function answer(g: Game, q: string, intent?: string) {
         ? 'Required run rate is ' + rate(need, 30 - i.legalBalls).toFixed(2) + '.'
         : refusal
     case 'balls':
+      if (!/\b(?:remaining|left|to go|still to play|available)\b/.test(q)) return refusal
       return count(i.done ? 0 : 30 - i.legalBalls, 'balls') + ' remaining in this innings.'
     case 'wickets':
       return count(i.wickets, 'wickets') + ' down in this innings.'

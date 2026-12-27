@@ -54,6 +54,7 @@ npm run test:settlement
 npm run test:browser
 npm run test:features
 npm run test:grounding
+npm run test:ask
 npm run test:load -- --clients 50 --duration 60
 ```
 
@@ -101,12 +102,20 @@ JSON request bodies use `Content-Type: application/json`. Send the returned toke
 | GET | `/api/matches/demo/predictions/me` | Current fan's saved choices and awarded points |
 | GET | `/api/matches/demo/leaderboard` | `{leaderboard}` for this match cycle. Add `?scope=all` for lifetime rankings |
 | GET / POST | `/api/matches/demo/chat` | Last 60 messages or authenticated `{text}` submission |
-| POST | `/api/matches/demo/ask` | `{question}` → `{answer,asOf,cycle}` |
+| POST | `/api/matches/demo/ask` | `{question}` → `{answer,asOf,cycle,kind}` with optional player and replaySeq |
 | POST | `/api/matches/demo/simulate` | Admin only. Advances one delivery |
 
 Errors carry an `error` field. Invalid data returns 400, missing sessions 401, unauthorized roles 403, unknown matches 404, duplicate or locked predictions 409, abusive chat 422 and throttled requests 429. A moderation outage returns 503 without publishing the message. The chat limit is five attempts in a sliding ten-second window per user.
 
 Connect to `wss://krikbuzz-live-app.aman-matchday.workers.dev/ws?matchId=demo&since=42`. Each delivery is a JSON event with type `ball`, an integer `seq`, one-based innings and over, player names, runs, extras, legality, commentary, resulting score and the simulator's millisecond timestamp. Only ball messages advance the cursor. A `commentary` patch references `ballSeq`. Other events include `poll`, `reaction`, `chat`, `leaderboard`, `prediction_result`, `innings_end`, `summary`, `match_end`, `match_start` and `sync_complete`.
+
+## How Ask resolves questions
+
+The browser calls `POST /api/matches/demo/ask`. The Worker uses [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) via the production AI binding. The model identifier is `@cf/ibm-granite/granite-4.0-h-micro`. General questions use intent classification and server-side scoring functions. No model response supplies the numerical result.
+
+An explicit delivery number is a global sequence across demo repeats. A question such as “What happened on ball #1165?” looks up the stored delivery. “Who is the top scorer through ball #1216?” rebuilds the scorecard only through that delivery. Dismissal lookups distinguish a recorded wicket, an active batter, a completed not-out innings and a player who has yet to bat. “Best bowler” ranks by wickets and displays tied leaders.
+
+The UI optionally includes `context: {asOf, player}` from the preceding factual answer for follow-ups such as “Who took his wicket?”. A greeting leaves that context intact. Responses distinguish the score snapshot (`asOf`) from the exact replay target (`replaySeq`). A message with no match evidence has no replay button. Run `npm run test:ask` against localhost or set `BASE_URL` to the linked public deployment to check the archived examples and replay controls.
 
 ## Walkthrough
 

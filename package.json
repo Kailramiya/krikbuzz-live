@@ -17,7 +17,8 @@
     "test:push": "node --env-file=.dev.vars tests/push.mjs",
     "push:keys": "node scripts/push-keys.mjs",
     "test:push:live": "node tests/push.mjs --live",
-    "test:grounding": "node tests/grounding.mjs"
+    "test:grounding": "node tests/grounding.mjs",
+    "test:ask": "node tests/ask.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.1",

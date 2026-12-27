@@ -1,3 +1,4 @@
+import type { MatchReply } from '../shared/cricket'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   CheckCircle2,
@@ -268,7 +269,7 @@ export function Fans({
     [error, setError] = useState('')
   const [speaking, speak] = useState<number | null>(null)
   const [language, setLanguage] = useState('en-IN')
-  const [qa, setQa] = useState<{ question: string; answer: string; asOf: number }[]>([])
+  const [qa, setQa] = useState<(MatchReply & { question: string })[]>([])
   const [busy, setBusy] = useState(false),
     [listening, setListening] = useState(false)
   const [unread, setUnread] = useState(0)
@@ -352,7 +353,11 @@ export function Fans({
     follow.current = true
     try {
       if (ask) {
-        const res = await api<{ answer: string; asOf: number }>(path + '/ask', { question: value })
+        const previous = qa.findLast((p) => p.kind !== 'message')
+        const context = previous
+          ? { asOf: previous.replaySeq ?? previous.asOf, player: previous.player }
+          : undefined
+        const res = await api<MatchReply>(path + '/ask', { question: value, context })
         setQa((old) => [...old.slice(-9), { ...res, question: value }])
         setQuestion('')
       } else {
@@ -415,10 +420,13 @@ export function Fans({
                 <strong>{p.question}</strong>
                 <p>{p.answer}</p>
                 <div className="answer-controls">
-                  <button className="link" onClick={() => replay(p.asOf)}>
-                    <PlayCircle size={16} />
-                    Through ball #{p.asOf}
-                  </button>
+                  {p.kind !== 'message' && (
+                    <button className="link" onClick={() => replay(p.replaySeq ?? p.asOf)}>
+                      <PlayCircle size={16} />
+                      Match {p.cycle} · {p.replaySeq ? 'Replay' : 'Through'} ball #
+                      {p.replaySeq ?? p.asOf}
+                    </button>
+                  )}
                   {'speechSynthesis' in window && (
                     <button
                       aria-label={speaking === k ? 'Stop playback' : 'Read answer aloud'}

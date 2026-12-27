@@ -196,3 +196,13 @@ export type Poll = { cycle: number; innings: number; over: number; counts: numbe
 export const reactionNames = ['Cheer', 'Fire', 'Clap'] as const
 export type Reaction = (typeof reactionNames)[number]
 export type Cheers = Record<Reaction, number>
+
+export type AskContext = { asOf: number; player?: string }
+export type MatchReply = {
+  answer: string
+  asOf: number
+  cycle: number
+  player?: string
+  replaySeq?: number
+  kind: 'stat' | 'delivery' | 'message'
+}

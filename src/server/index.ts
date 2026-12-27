@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { alertAction, readKeys, sendWicket } from './alerts'
 import { z } from 'zod'
 import { Accounts, fail, signup, login, type Secrets } from './auth'
-import { ask, moderate, commentary, variants, summarize, freshLine } from './ai'
+import { askMatch, moderate, commentary, variants, summarize, freshLine } from './ai'
 import {
   fresh,
   deliver,
@@ -91,6 +91,23 @@ export class Match extends DurableObject<Env> {
       .exec<{ data: string }>('SELECT data FROM balls WHERE seq>? ORDER BY seq', since)
       .toArray()
       .map((row) => JSON.parse(row.data) as Ball)
+  }
+  // Each logged delivery carries its cycle's first sequence, so a shared
+  // moment needs two indexed seeks regardless of the age of the match.
+  private cycleFor(seq: number): Ball[] {
+    const anchor = this.db
+      .exec<{ start: number }>('SELECT start FROM balls WHERE seq=?', seq)
+      .toArray()[0]
+    if (!anchor) return []
+    const balls: Ball[] = []
+    for (const row of this.db.exec<{ data: string; start: number }>(
+      'SELECT start,data FROM balls WHERE seq>=? ORDER BY seq',
+      anchor.start,
+    )) {
+      if (row.start !== anchor.start) break
+      balls.push(JSON.parse(row.data))
+    }
+    return balls
   }
   private poll() {
     const n = eligible(this.game)
@@ -402,23 +419,11 @@ export class Match extends DurableObject<Env> {
       )
       return c.json({ enabled: true, cycle: data.cycle })
     })
-    // Each logged delivery carries its cycle's first sequence, so a shared
-    // moment needs two indexed seeks regardless of the age of the match.
     app.get(path + '/moments/:seq', (c) => {
       const seq = Number(c.req.param('seq'))
       if (!Number.isSafeInteger(seq) || seq < 1) return fail('Invalid delivery')
-      const anchor = this.db
-        .exec<{ start: number }>('SELECT start FROM balls WHERE seq=?', seq)
-        .toArray()[0]
-      if (!anchor) return fail('This delivery is not available.', 404)
-      const balls: Ball[] = []
-      for (const row of this.db.exec<{ data: string; start: number }>(
-        'SELECT start,data FROM balls WHERE seq>=? ORDER BY seq',
-        anchor.start,
-      )) {
-        if (row.start !== anchor.start) break
-        balls.push(JSON.parse(row.data))
-      }
+      const balls = this.cycleFor(seq)
+      if (!balls.length) return fail('This delivery is not available.', 404)
       return c.json({ balls, seq })
     })
     app.get(path + '/balls', (c) => {
@@ -561,15 +566,27 @@ export class Match extends DurableObject<Env> {
     })
     app.post(path + '/ask', async (c) => {
       const data = z
-        .object({ question: z.string().trim().min(1).max(300) })
+        .object({
+          question: z.string().trim().min(1).max(300),
+          context: z
+            .object({ asOf: z.number().int().positive(), player: z.string().max(60).optional() })
+            .optional(),
+        })
         .safeParse(await body(c.req.raw))
       if (!data.success) return fail('Ask a question of up to 300 characters')
       const limited = this.limit('ask:' + c.req.header('CF-Connecting-IP'), 20, 60000)
       if (limited) return limited
       const g = this.game
       const balls = this.balls(this.start - 1)
-      const response = await ask(this.env.AI, data.data.question, g, balls)
-      return c.json({ answer: response, asOf: g.seq, cycle: g.cycle })
+      const response = await askMatch(
+        this.env.AI,
+        data.data.question,
+        g,
+        balls,
+        (seq) => this.cycleFor(seq),
+        data.data.context,
+      )
+      return c.json(response)
     })
     app.notFound(() => fail('Match or endpoint not found', 404))
   }
