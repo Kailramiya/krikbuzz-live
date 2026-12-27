@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "krikbuzz-live",
+  "main": "src/server/index.ts",
+  "compatibility_date": "2026-06-01",
+  "assets": { "directory": "./dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*","/ws"] },
+  "durable_objects": { "bindings": [{"name":"MATCH", "class_name":"Match"}] },
+  "migrations": [{"tag":"v1","new_sqlite_classes":["Match"]}],
+  "env": {
+    "production": {
+      "name":"krikbuzz-live-app",
+      "durable_objects":{"bindings":[{"name":"MATCH", "class_name":"Match"}]},
+      "ai":{"binding":"AI"}
+    }
+  }
+}
