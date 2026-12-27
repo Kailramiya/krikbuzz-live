@@ -3,7 +3,7 @@ import {current,rate,overs,type Game,type Ball,type Outcome} from '../shared/cri
 const model='@cf/ibm-granite/granite-4.0-h-micro'
 export async function generate(ai:Ai|undefined,system:string,input:string,limit=40){
  if(!ai)return ''
- let timer:ReturnType<typeof setTimeout>|undefined
+ let timer:number|undefined
  try{
  const result=await Promise.race([
  ai.run(model,{messages:[{role:'system',content:system},{role:'user',content:input}],max_tokens:limit,temperature:0.2}) as Promise<{response?:string}>,

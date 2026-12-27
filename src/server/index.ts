@@ -1,0 +1,218 @@
+import { DurableObject } from 'cloudflare:workers'
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { Accounts,fail,signup,login,type Secrets } from './auth'
+import { ask,moderate,commentary,variants } from './ai'
+import { fresh,deliver,current,eligible,reward,buckets,roll,type Game,type Ball,type Bucket,type Outcome } from '../shared/cricket'
+type Env=Secrets&{MATCH:DurableObjectNamespace<Match>,AI?:Ai}
+const interval=2500
+const prediction=z.object({innings:z.number().int(),over:z.number().int(),bucket:z.enum(buckets),cycle:z.number().int().optional()})
+const body=async(req:Request)=>req.json().catch(()=>null)
+function cursor(req:Request){
+ const value=new URL(req.url).searchParams.get('since')??'0'
+ return /^\d+$/.test(value)&&Number.isSafeInteger(+value)?+value:-1
+}
+export default {
+ fetch(req:Request,env:Env){
+ const url=new URL(req.url)
+ if(url.pathname==='/api/health'&&req.method==='GET')return Response.json({status:'ok'})
+ return env.MATCH.getByName('demo').fetch(req)
+ }
+}
+export class Match extends DurableObject<Env>{
+ private app=new Hono()
+ private db:SqlStorage
+ private accounts:Accounts
+ private game:Game=fresh()
+ private start=1
+ private lastTime=0
+ private random=roll(crypto.getRandomValues(new Uint32Array(1))[0]||1)
+ private windows=new Map<string,number[]>()
+ private library=new Map<Outcome,string[]>()
+ private pending=new Map<Outcome,number>()
+ constructor(ctx:DurableObjectState,env:Env){
+ super(ctx,env)
+ const db=this.db=ctx.storage.sql
+ this.accounts=new Accounts(db,env)
+ db.exec('CREATE TABLE IF NOT EXISTS balls(seq INTEGER PRIMARY KEY, start INTEGER, data TEXT)')
+ db.exec('CREATE TABLE IF NOT EXISTS predictions(user_id TEXT,cycle INTEGER,innings INTEGER, over INTEGER,bucket TEXT,points INTEGER DEFAULT 0,status TEXT DEFAULT pending\,PRIMARY KEY(user_id,cycle,innings,over))')
+ db.exec('CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY, user_id TEXT,text TEXT,timestamp INTEGER)')
+ db.exec('CREATE TABLE IF NOT EXISTS commentary_cache(event TEXT PRIMARY KEY, variants TEXT)')
+ for(const row of db.exec('SELECT * FROM commentary_cache'))this.library.set(row.event as Outcome,JSON.parse(String(row.variants)))
+ const last=db.exec('SELECT start FROM balls ORDER BY seq DESC LIMIT 1').toArray()[0]
+ if(last){
+ this.start=Number(last.start)
+ const history=this.balls(this.start-1)
+ this.game=fresh(history[0].cycle,this.start-1)
+ for(const b of history){deliver(this.game,b.outcome,b.timestamp);this.lastTime=b.timestamp}
+ }
+ this.routes()
+ }
+ private balls(since:number){
+ return this.db.exec<{data:string}>('SELECT data FROM balls WHERE seq>? ORDER BY seq',since).toArray().map(row=>JSON.parse(row.data) as Ball)
+ }
+ private leaderboard(){
+ return this.db.exec(`SELECT u.id,u.name,sum(p.points) points,count(*) total,sum(p.points=10) correct FROM predictions p JOIN users u ON u.id=p.user_id WHERE cycle=? AND status='settled' GROUP BY user_id ORDER BY points DESC,correct DESC,min(p.rowid)`,this.game.cycle).toArray()
+ }
+ private broadcast(event:unknown){
+ const text=JSON.stringify(event)
+ for(const socket of this.ctx.getWebSockets()){
+ try{socket.send(text)}catch{socket.close(1011,'Reconnect')}
+ }
+ }
+ private limit(key:string,max:number,ms:number){
+ const now=Date.now()
+ const recent=(this.windows.get(key)||[]).filter(t=>t>now-ms)
+ if(recent.length>=max){
+ const retryAfter=Math.ceil((recent[0]+ms-now)/1000)
+ return Response.json({error:'Please wait before trying again.',retryAfter},{status:429,headers:{'Retry-After':String(retryAfter)}})
+ }
+ recent.push(now);this.windows.set(key,recent)
+ if(this.windows.size>2000)for(const [k,list] of this.windows)if(list.at(-1)!<=now-60000)this.windows.delete(k)
+ }
+ private snapshot(){return {id:'demo',matchId:'demo',seq:this.game.seq,cycle:this.game.cycle,innings:this.game.innings.length,over:current(this.game).totals.length,nextPrediction:eligible(this.game),game:this.game,serverTime:Date.now(),ai:!!this.env.AI}}
+ private async enrich(b:Ball){
+ const lines=await variants(this.env.AI!,b.outcome)
+ if(!lines.length)return
+ this.library.set(b.outcome,lines)
+ this.db.exec('INSERT OR REPLACE INTO commentary_cache VALUES(?,?)',b.outcome,JSON.stringify(lines))
+ b.commentary=commentary(b,lines);b.source='ai'
+ this.db.exec('UPDATE balls SET data=? WHERE seq=?',JSON.stringify(b),b.seq)
+ this.broadcast({type:'commentary',ballSeq:b.seq,commentary:b.commentary})
+ }
+ private tick(){
+ const g=structuredClone(this.game)
+ const b=deliver(g,this.random(),Date.now())
+ const start=b.cycle===this.game.cycle?this.start:b.seq
+ const lines=this.library.get(b.outcome)
+ b.commentary=commentary(b,lines)
+ if(lines)b.source='ai'
+ const i=current(g)
+ this.ctx.storage.transactionSync(()=>{
+ this.db.exec('INSERT INTO balls VALUES(?,?,?)',b.seq,start,JSON.stringify(b))
+ if(b.overEnd){
+ const total=i.totals[b.over-1]
+ for(const bucket of buckets){
+ this.db.exec("UPDATE predictions SET points=?,status='settled' WHERE cycle=? AND innings=? AND over=? AND bucket=? AND status='pending'",reward(bucket,total),b.cycle,b.innings,b.over,bucket)
+ }
+ if(b.inningsEnd)this.db.exec("UPDATE predictions SET status='void' WHERE cycle=? AND innings=? AND over>? AND status='pending'",b.cycle,b.innings,b.over)
+ }
+ })
+ this.game=g;this.start=start;this.lastTime=b.timestamp
+ if(start===b.seq)this.broadcast({type:'match_start',cycle:b.cycle})
+ this.broadcast(b)
+ if(b.overEnd){
+ this.broadcast({type:'prediction_result',cycle:b.cycle,innings:b.innings,over:b.over,runs:i.totals[b.over-1]})
+ this.broadcast({type:'leaderboard',leaderboard:this.leaderboard()})
+ }
+ if(b.inningsEnd)this.broadcast({type:'innings_end',innings:b.innings,score:b.score})
+ if(g.result)this.broadcast({type:'match_end',result:g.result})
+ if(this.env.AI&&!lines&&Date.now()>(this.pending.get(b.outcome)||0)){
+ this.pending.set(b.outcome,Date.now()+60000)
+ this.ctx.waitUntil(this.enrich(b).catch(()=>console.warn('Commentary delayed',b.seq)))
+ }
+ return b
+ }
+ async alarm(){
+ const now=Date.now()
+ if(now>=this.lastTime+interval-20)this.tick()
+ await this.ctx.storage.setAlarm(this.lastTime+interval)
+ }
+ async fetch(req:Request){
+ if(await this.ctx.storage.getAlarm()===null){
+ if(this.lastTime+interval<=Date.now())this.tick()
+ await this.ctx.storage.setAlarm(this.lastTime+interval)
+ }
+ return this.app.fetch(req)
+ }
+ webSocketClose(ws:WebSocket){ws.close()}
+ webSocketError(ws:WebSocket){ws.close(1011,'Reconnect')}
+ private openSocket(req:Request){
+ if(req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return fail('WebSocket required',426)
+ if(new URL(req.url).searchParams.get('matchId')!=='demo')return fail('Unknown match',404)
+ const since=cursor(req)
+ if(since<0||since>this.game.seq)return fail('Invalid cursor')
+ const pair=new WebSocketPair()
+ // Synchronous SQL + socket sends form one uninterrupted turn. No alarm can
+ // interleave a live delivery between the replay query and sync_complete.
+ this.ctx.acceptWebSocket(pair[1])
+ for(const b of this.balls(since))pair[1].send(JSON.stringify(b))
+ pair[1].send(JSON.stringify({type:'sync_complete',...this.snapshot()}))
+ return new Response(null,{status:101,webSocket:pair[0]})
+ }
+ private routes(){
+ const app=this.app
+ app.get('/ws',c=>this.openSocket(c.req.raw))
+ for(const mode of ['signup','login'] as const){
+ app.post('/api/auth/'+mode,async c=>{
+ const limited=this.limit('auth:'+c.req.header('CF-Connecting-IP'),30,60000)
+ if(limited)return limited
+ const data=(mode==='login'?login:signup).safeParse(await body(c.req.raw))
+ if(!data.success)return fail('Use a valid email, name and password of 6–72 bytes.')
+ return this.accounts.authenticate(data.data)
+ })
+ }
+ app.get('/api/auth/me',async c=>{
+ const user=await this.accounts.session(c.req.raw)
+ return user?c.json({user}):fail('Sign in to continue',401)
+ })
+ app.post('/api/auth/logout',async c=>{await this.accounts.session(c.req.raw,true);return c.json({ok:true})})
+ app.get('/api/matches',c=>c.json({matches:[this.snapshot()]}))
+ const path='/api/matches/demo'
+ app.get(path,c=>c.json({...this.snapshot(),balls:this.balls(this.start-1)}))
+ app.get(path+'/balls',c=>{
+ const since=cursor(c.req.raw)
+ if(since<0)return fail('Invalid cursor')
+ return c.json({balls:this.balls(since)})
+ })
+ app.get(path+'/leaderboard',c=>c.json({leaderboard:this.leaderboard()}))
+ app.get(path+'/predictions/me',async c=>{
+ const user=await this.accounts.session(c.req.raw)
+ if(!user)return fail('Sign in to continue',401)
+ return c.json({predictions:this.db.exec('SELECT cycle,innings,over,bucket,status,points FROM predictions WHERE user_id=? AND cycle>=? ORDER BY rowid DESC',user.id,this.game.cycle).toArray()})
+ })
+ app.post(path+'/predictions',async c=>{
+ const user=await this.accounts.session(c.req.raw)
+ if(!user)return fail('Sign in to predict',401)
+ const parsed=prediction.safeParse(await body(c.req.raw))
+ if(!parsed.success)return fail('Invalid prediction')
+ const {innings,over,bucket,cycle}=parsed.data,next=eligible(this.game)
+ if(!next||next.innings!==innings||next.over!==over||(cycle!==undefined&&next.cycle!==cycle))return fail('This over is locked. Try the next over.',409)
+ const result=this.db.exec('INSERT OR IGNORE INTO predictions(user_id,cycle,innings,over,bucket) VALUES(?,?,?,?,?)',user.id,next.cycle,innings,over,bucket)
+ return result.rowsWritten?c.json({prediction:{...next,bucket,points:0,status:'pending'}},201):fail('Prediction already submitted',409)
+ })
+ app.post(path+'/simulate',async c=>{
+ const user=await this.accounts.session(c.req.raw)
+ if(!user)return fail('Sign in to continue',401)
+ if(user.role!=='admin')return fail('Admin required',403)
+ return c.json(this.tick())
+ })
+ app.get(path+'/chat',c=>c.json({messages:this.db.exec('SELECT m.id,u.name,m.text,m.timestamp FROM chat m JOIN users u ON u.id=m.user_id ORDER BY m.id DESC LIMIT 60').toArray().reverse()}))
+ app.post(path+'/chat',async c=>{
+ const user=await this.accounts.session(c.req.raw)
+ if(!user)return fail('Sign in to chat',401)
+ const data=z.object({text:z.string().trim().min(1).max(300)}).safeParse(await body(c.req.raw))
+ if(!data.success)return fail('Send 1–300 characters')
+ const limited=this.limit('chat:'+user.id,5,10000)
+ if(limited)return limited
+ const {text}=data.data
+ const verdict=await moderate(this.env.AI,text)
+ if(verdict==='BLOCK')return fail('Keep it friendly. This message was blocked.',422)
+ if(verdict!=='ALLOW')return fail('Moderation unavailable. Try again shortly.',503)
+ const timestamp=Date.now()
+ const {id}=this.db.exec<{id:number}>('INSERT INTO chat(user_id,text,timestamp) VALUES(?,?,?) RETURNING id',user.id,text,timestamp).one()
+ const message={id,name:user.name,text,timestamp}
+ this.broadcast({type:'chat',...message})
+ return c.json({message},201)
+ })
+ app.post(path+'/ask',async c=>{
+ const data=z.object({question:z.string().trim().min(1).max(300)}).safeParse(await body(c.req.raw))
+ if(!data.success)return fail('Ask a question of up to 300 characters')
+ const limited=this.limit('ask:'+c.req.header('CF-Connecting-IP'),20,60000)
+ if(limited)return limited
+ const g=this.game
+ return c.json({answer:await ask(this.env.AI,data.data.question,g),asOf:g.seq})
+ })
+ app.notFound(()=>fail('Match or endpoint not found',404))
+ }
+}
