@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { useState } from 'react'
 import {
   Activity,
-  ClipboardList,
+  X,
   LogOut,
   MessageCircle,
   Sparkles,
@@ -15,17 +15,24 @@ import {Alerts} from './Alerts'
 import { Auth, Fans, Predict } from './Fans'
 import { Banner, Feed, Leaderboard, Scorecard } from './Score'
 import { api, useLive } from './live'
+import {Insights} from './Insights'
 import './style.css'
-const tabs = ['Match centre', 'Scorecard', 'Leaderboard']
+import './features.css'
+const tabs = ['Match centre', 'Scorecard', 'Insights', 'Leaderboard']
+const requested=Number(new URLSearchParams(location.search).get('ball'))
+const initial=Number.isSafeInteger(requested)&&requested>0?requested:null
 function App() {
   const live = useLive()
   const { snapshot, status, user, setUser, setPredictions, result } = live
-  const [tab, setTab] = useState(0),
+  const [moment,setMoment]=useState<number|null>(initial)
+  const [tab, setTab] = useState(initial?2:0),
     [auth, setAuth] = useState(false),
     [ask, setAsk] = useState(false),
     [side, setSide] = useState('')
   const login = () => setAuth(true)
-  function select(n: number) {
+  function select(n: number,seq:number|null=null) {
+    if(!seq&&location.search)history.replaceState(null,'','/')
+    setMoment(seq)
     setTab(n)
     setSide('')
     window.scrollTo({ top: 0 })
@@ -103,24 +110,22 @@ function App() {
             )}
             <Banner game={snapshot.game} status={status} />
             <div className="mobile-tabs">
-              <button className={tab === 0 ? 'chosen' : ''} onClick={() => select(0)}>
-                Live
-              </button>
-              <button className={tab === 1 ? 'chosen' : ''} onClick={() => select(1)}>
-                <ClipboardList />
-                Scorecard
-              </button>
-              <button className={tab === 2 ? 'chosen' : ''} onClick={() => select(2)}>
-                <Trophy />
-                Leaderboard
-              </button>
+              {['Live','Scorecard','Insights','Leaderboard'].map((label,n)=><button key={label} className={tab===n?'chosen':''} aria-current={tab===n?'page':undefined} onClick={()=>select(n)}>{label}</button>)}
             </div>
+            {live.missed&&<div className="catchup">
+            <div role="status"><strong>While you were away</strong>
+            <p>{live.missed.count} deliveries · {live.missed.runs} runs · {live.missed.wickets} wickets</p></div>
+            <button className="link" onClick={()=>{select(2,live.missed!.featured);live.setMissed(null)}}>Replay</button>
+            <button aria-label="Dismiss recap" onClick={()=>live.setMissed(null)}><X size={16}/></button>
+            </div>}
             <div className="columns">
               <div className="stack left">
                 {tab === 0 ? (
-                  <Feed snapshot={snapshot} />
+                  <Feed snapshot={snapshot} onReplay={seq=>select(2,seq)} />
                 ) : tab === 1 ? (
                   <Scorecard {...snapshot} />
+                ) : tab===2 ? (
+                  <Insights snapshot={snapshot} moment={moment} goLive={()=>select(2)} />
                 ) : (
                   <Leaderboard ranks={live.ranks} user={user} />
                 )}
@@ -186,4 +191,3 @@ function App() {
 createRoot(document.getElementById('root')!).render(<App />)
 if ('serviceWorker' in navigator && import.meta.env.PROD)
   navigator.serviceWorker.register('/sw.js').catch(() => {})
-import './features.css'

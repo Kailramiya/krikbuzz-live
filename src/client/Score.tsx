@@ -1,5 +1,5 @@
 import { memo, useState, useEffect, useRef } from 'react'
-import { Activity, ChartNoAxesColumn, ChevronDown, Radio, Trophy, Sparkles } from 'lucide-react'
+import { Activity, ChartNoAxesColumn, ChevronDown, PlayCircle, Radio, Trophy, Sparkles } from 'lucide-react'
 import {
   current,
   overs,
@@ -318,7 +318,7 @@ function Figures({ i, full = false }: { i: Innings; full?: boolean }) {
     </div>
   )
 }
-export function Feed({ snapshot: { game, balls } }: { snapshot: Snapshot }) {
+export function Feed({ snapshot: { game, balls },onReplay }: { snapshot: Snapshot;onReplay:(n:number)=>void }) {
   const i = current(game),
     list = balls.filter((b) => b.innings === game.innings.length && b.over === i.totals.length)
   const [filter, setFilter] = useState('All balls')
@@ -329,7 +329,7 @@ export function Feed({ snapshot: { game, balls } }: { snapshot: Snapshot }) {
     <>
       <section className="panel">
         <div className="this-over">
-          <strong>This over</strong>
+          <strong>{i.freeHit?<span className="free-hit">Free hit</span>:"This over"}</strong>
           <div className="chips">
             {list.map((b) => (
               <Chip value={b.outcome} key={b.seq} />
@@ -362,14 +362,14 @@ export function Feed({ snapshot: { game, balls } }: { snapshot: Snapshot }) {
           </label>
         </div>
         {visible.map((b) => (
-          <Delivery key={b.seq} b={b} />
+          <Delivery key={b.seq} b={b} onReplay={onReplay} />
         ))}
         {!visible.length && <p className="empty">No {filter.toLowerCase()} in this match yet.</p>}
       </section>
     </>
   )
 }
-function Delivery({ b }: { b: Ball }) {
+function Delivery({ b,onReplay }: { b: Ball;onReplay:(n:number)=>void }) {
   return (
     <article className="delivery">
       <time>
@@ -382,9 +382,7 @@ function Delivery({ b }: { b: Ball }) {
         </strong>
         <p>{b.commentary}</p>
       </div>
-      <small>
-        {b.score.runs}/{b.score.wickets}
-      </small>
+      <button className="review-ball" onClick={()=>onReplay(b.seq)} aria-label={'Replay ball '+b.seq+' · '+b.score.runs+'/'+b.score.wickets} title="Replay this delivery"><PlayCircle size={15}/>{b.score.runs}/{b.score.wickets}</button>
     </article>
   )
 }

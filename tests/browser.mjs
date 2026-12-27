@@ -55,7 +55,7 @@ try {
     await page.locator('.qa').nth(1).waitFor()
     await click('Sign in')
     await page.keyboard.press('Escape')
-    await page.waitForSelector('dialog', { state: 'detached' })
+    await page.waitForSelector('dialog[open]', { state: 'detached' })
     await click('Sign in')
     await click('New here? Create an account')
     await page.getByLabel('Your name').fill('Browser fan')

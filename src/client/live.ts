@@ -1,3 +1,4 @@
+import {recap,type Recap} from '../shared/analysis'
 import { useEffect, useState } from 'react'
 import {
   deliver,
@@ -40,6 +41,7 @@ function cached(): Snapshot | null {
   }
 }
 export function useLive() {
+  const [missed,setMissed]=useState<Recap|null>(null)
   const [snapshot, setSnapshot] = useState(cached),
     [status, setStatus] = useState('Connecting')
   const [messages, setMessages] = useState<Chat[]>([]),
@@ -55,6 +57,8 @@ export function useLive() {
         .catch(() => {})
   }
   useEffect(() => {
+    let syncing=true,seenLive=false
+    const backlog:Ball[]=[]
     let disposed = false,
       ws: WebSocket | undefined,
       retry = 0,
@@ -103,6 +107,7 @@ export function useLive() {
           ws?.close()
           return
         }
+        if(syncing&&seenLive)backlog.push(m)
         const newCycle = m.cycle !== snap.game.cycle
         const game = structuredClone(snap.game)
         deliver(game, m.outcome, m.timestamp)
@@ -113,6 +118,8 @@ export function useLive() {
         }
       } else if (m.type === 'sync_complete') {
         store({ ...snap, game: m.game, ai: m.ai, summary: m.summary })
+        if(backlog.length){setMissed(recap(backlog));backlog.length=0}
+        seenLive=true;syncing=false
         retry = 0
         setStatus('Live')
         setError('')
@@ -154,6 +161,7 @@ export function useLive() {
           store(s)
           snap = s
         }
+        syncing=true
         setStatus('Syncing')
         const socket = new WebSocket(
           (location.protocol === 'https:' ? 'wss://' : 'ws://') +
@@ -195,7 +203,7 @@ export function useLive() {
     }
   }, [])
   return {
-    snapshot,
+    missed,setMissed,snapshot,
     status,
     messages,
     ranks,

@@ -342,6 +342,20 @@ export class Match extends DurableObject<Env> {
       this.db.exec('INSERT OR REPLACE INTO alerts VALUES(?,?,?,?)',data.subscription.endpoint,user.id,data.cycle,JSON.stringify(data.subscription))
       return c.json({enabled:true,cycle:data.cycle})
     })
+    // Each logged delivery carries its cycle's first sequence, so a shared
+    // moment needs two indexed seeks regardless of the age of the match.
+    app.get(path+'/moments/:seq',c=>{
+      const seq=Number(c.req.param('seq'))
+      if(!Number.isSafeInteger(seq)||seq<1)return fail('Invalid delivery')
+      const anchor=this.db.exec<{start:number}>('SELECT start FROM balls WHERE seq=?',seq).toArray()[0]
+      if(!anchor)return fail('This delivery is not available.',404)
+      const balls:Ball[]=[]
+      for(const row of this.db.exec<{data:string,start:number}>('SELECT start,data FROM balls WHERE seq>=? ORDER BY seq',anchor.start)){
+        if(row.start!==anchor.start)break
+        balls.push(JSON.parse(row.data))
+      }
+      return c.json({balls,seq})
+    })
     app.get(path + '/balls', (c) => {
       const since = cursor(c.req.raw)
       if (since < 0) return fail('Invalid cursor')
