@@ -11,6 +11,7 @@ import {
   UserRound,
   WifiOff,
 } from 'lucide-react'
+import {Alerts} from './Alerts'
 import { Auth, Fans, Predict } from './Fans'
 import { Banner, Feed, Leaderboard, Scorecard } from './Score'
 import { api, useLive } from './live'
@@ -60,6 +61,7 @@ function App() {
               </button>
             ))}
           </nav>
+          <div className="head-actions"><Alerts live={live} login={login}/>
           {user ? (
             <button className="account" aria-label={'Sign out ' + user.name} onClick={logout}>
               <span>{user.name}</span>
@@ -70,7 +72,7 @@ function App() {
               <UserRound size={17} />
               Sign in
             </button>
-          )}
+          )}</div>
         </div>
       </header>
       <main className="wrap">
@@ -184,3 +186,4 @@ function App() {
 createRoot(document.getElementById('root')!).render(<App />)
 if ('serviceWorker' in navigator && import.meta.env.PROD)
   navigator.serviceWorker.register('/sw.js').catch(() => {})
+import './features.css'

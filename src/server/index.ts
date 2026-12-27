@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { Hono } from 'hono'
+import {alertAction,readKeys,sendWicket} from './alerts'
 import { z } from 'zod'
 import { Accounts, fail, signup, login, type Secrets } from './auth'
 import { ask, moderate, commentary, variants, summarize, freshLine } from './ai'
@@ -16,7 +17,7 @@ import {
   type Bucket,
   type Outcome,
 } from '../shared/cricket'
-type Env = Secrets & { MATCH: DurableObjectNamespace<Match>; AI?: Ai }
+type Env = Secrets & { MATCH: DurableObjectNamespace<Match>; AI?: Ai; VAPID_KEYS?:string }
 const interval = 2500
 const prediction = z.object({
   innings: z.number().int(),
@@ -47,10 +48,12 @@ export class Match extends DurableObject<Env> {
   private random = roll(crypto.getRandomValues(new Uint32Array(1))[0] || 1)
   private windows = new Map<string, number[]>()
   private library = new Map<Outcome, string[]>()
+  private pushKeys = readKeys(this.env.VAPID_KEYS)
   private pending = new Map<Outcome, number>()
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     const db = (this.db = ctx.storage.sql)
+    db.exec('CREATE TABLE IF NOT EXISTS alerts(endpoint TEXT PRIMARY KEY, user_id TEXT, cycle INTEGER, subscription TEXT)')
     this.accounts = new Accounts(db, env)
     db.exec('CREATE TABLE IF NOT EXISTS balls(seq INTEGER PRIMARY KEY, start INTEGER, data TEXT)')
     db.exec(
@@ -162,6 +165,19 @@ export class Match extends DurableObject<Env> {
     )
     this.broadcast({ type: 'commentary', ballSeq: b.seq, commentary: line })
   }
+  private async notifyWickets(b: Ball,team:number){
+    const keys=this.pushKeys
+    if(!keys)return
+    const rows=this.db.exec<{endpoint:string,subscription:string}>('SELECT endpoint,subscription FROM alerts WHERE cycle=?',b.cycle).toArray()
+    // Keep push fan-out separate from scoring and within the connection budget.
+    for(let n=0;n<rows.length;n+=4){
+      await Promise.allSettled(rows.slice(n,n+4).map(async row=>{
+        const status=await sendWicket(keys.priv,JSON.parse(row.subscription),b,team,'https://krikbuzz-live-app.aman-matchday.workers.dev/')
+        if(status===404||status===410)this.db.exec('DELETE FROM alerts WHERE endpoint=? AND cycle=?',row.endpoint,b.cycle)
+        else if(status>=400)console.warn('Wicket notification unavailable',status)
+      }))
+    }
+  }
   private tick() {
     const g = structuredClone(this.game)
     const b = deliver(g, this.random(), Date.now())
@@ -198,6 +214,8 @@ export class Match extends DurableObject<Env> {
     this.lastTime = b.timestamp
     if (start === b.seq) this.broadcast({ type: 'match_start', cycle: b.cycle })
     this.broadcast(b)
+    if(start===b.seq)this.db.exec('DELETE FROM alerts WHERE cycle<?',b.cycle)
+    if(b.isWicket)this.ctx.waitUntil(this.notifyWickets(b,i.team))
     if (b.overEnd) {
       this.broadcast({
         type: 'prediction_result',
@@ -305,6 +323,25 @@ export class Match extends DurableObject<Env> {
     app.get('/api/matches', (c) => c.json({ matches: [this.snapshot()] }))
     const path = '/api/matches/demo'
     app.get(path, (c) => c.json({ ...this.snapshot(), balls: this.balls(this.start - 1) }))
+    app.get(path+'/alerts',c=>c.json({publicKey:this.pushKeys?.pub||null}))
+    app.post(path+'/alerts',async c=>{
+      const user=await this.accounts.session(c.req.raw)
+      if(!user)return fail('Sign in to manage wicket alerts',401)
+      const limited=this.limit('alerts:'+user.id,12,60000)
+      if(limited)return limited
+      const input=alertAction.safeParse(await body(c.req.raw))
+      if(!input.success)return fail('Unsupported browser push subscription')
+      const data=input.data
+      if(data.action==='disable'){
+        this.db.exec('DELETE FROM alerts WHERE endpoint=? AND user_id=?',data.endpoint,user.id)
+        return c.json({enabled:false})
+      }
+      if(!this.pushKeys)return fail('Push is not configured',503)
+      if(this.game.result||data.cycle!==this.game.cycle)return fail('This match ended. Enable alerts for the next one.',409)
+      if(this.db.exec<{n:number}>('SELECT count(*) n FROM alerts').one().n>=40)return fail('Alert capacity reached for this demo.',503)
+      this.db.exec('INSERT OR REPLACE INTO alerts VALUES(?,?,?,?)',data.subscription.endpoint,user.id,data.cycle,JSON.stringify(data.subscription))
+      return c.json({enabled:true,cycle:data.cycle})
+    })
     app.get(path + '/balls', (c) => {
       const since = cursor(c.req.raw)
       if (since < 0) return fail('Invalid cursor')
