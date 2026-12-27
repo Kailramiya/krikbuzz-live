@@ -816,3 +816,78 @@ dialog.player {
     font-size: 17px;
   }
 }
+.board th:first-child {
+  width: 37%;
+  padding-right: 7px;
+}
+.board th:nth-child(2) {
+  width: 25%;
+}
+.board th:nth-child(3) {
+  width: 20%;
+}
+.board th:last-child,
+.board td:last-child {
+  width: 18%;
+  padding-right: 14px;
+}
+.board td {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.notice .link {
+  margin-inline: 7px;
+}
+@media (max-width: 480px) {
+  .board th:first-child {
+    width: 32%;
+  }
+  .board th:nth-child(2) {
+    width: 27%;
+  }
+  .board th:nth-child(3) {
+    width: 22%;
+  }
+  .board th:last-child,
+  .board td:last-child {
+    width: 19%;
+    padding-right: 10px;
+  }
+  .board thead th {
+    font-size: 11px;
+  }
+  .board td {
+    font-size: 12px;
+  }
+  .account,
+  .bell {
+    min-width: 44px;
+  }
+}
+@media (max-width: 800px) {
+  html {
+    scroll-padding-block: 56px calc(72px + env(safe-area-inset-bottom));
+  }
+  .panel {
+    scroll-margin-top: 4px;
+  }
+  .compact .wrap {
+    white-space: nowrap;
+  }
+  .compact .status {
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 375px) {
+  .compact .wrap {
+    font-size: 11px;
+  }
+  .compact .wrap > span:last-child {
+    white-space: normal;
+    line-height: 1.25;
+    text-align: right;
+  }
+  .compact .status {
+    padding-inline: 4px;
+  }
+}

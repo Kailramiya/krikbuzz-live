@@ -1,3 +1,4 @@
+import { tabStore, deviceStore } from './storage'
 import { useEffect, useRef, useState } from 'react'
 import { Bell, BellRing, X } from 'lucide-react'
 import { api, path, type Live } from './live'
@@ -7,8 +8,8 @@ const supported = () =>
   'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
 export function Alerts({ live, login }: { live: Live; login: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [active, setActive] = useState(() => localStorage.getItem(storageKey))
-  const [inTab, setInTab] = useState(() => sessionStorage.getItem('kb-in-tab'))
+  const [active, setActive] = useState(() => deviceStore.getItem(storageKey))
+  const [inTab, setInTab] = useState(() => tabStore.getItem('kb-in-tab'))
   const [wicket, setWicket] = useState('')
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
@@ -37,8 +38,8 @@ export function Alerts({ live, login }: { live: Live; login: () => void }) {
     return () => clearTimeout(id)
   }, [wicket])
   function setForeground(on: boolean) {
-    if (on) sessionStorage.setItem('kb-in-tab', String(cycle))
-    else sessionStorage.removeItem('kb-in-tab')
+    if (on) tabStore.setItem('kb-in-tab', String(cycle))
+    else tabStore.removeItem('kb-in-tab')
     setInTab(on ? String(cycle) : null)
   }
   const [key, setKey] = useState<string | null>(null)
@@ -55,7 +56,7 @@ export function Alerts({ live, login }: { live: Live; login: () => void }) {
   }
   useEffect(() => {
     if (cycle && active && Number(active) < cycle) {
-      localStorage.removeItem(storageKey)
+      deviceStore.removeItem(storageKey)
       setActive(null)
     }
   }, [cycle, active])
@@ -87,7 +88,7 @@ export function Alerts({ live, login }: { live: Live; login: () => void }) {
           await api(path + '/alerts', { action: 'disable', endpoint: existing.endpoint })
           await existing.unsubscribe()
         }
-        localStorage.removeItem(storageKey)
+        deviceStore.removeItem(storageKey)
         setActive(null)
       } else {
         const sub =
@@ -103,7 +104,7 @@ export function Alerts({ live, login }: { live: Live; login: () => void }) {
           ]))
         await api(path + '/alerts', { action: 'enable', cycle, subscription: sub.toJSON() })
         setForeground(false)
-        localStorage.setItem(storageKey, String(cycle))
+        deviceStore.setItem(storageKey, String(cycle))
         setActive(String(cycle))
       }
     } catch (e) {

@@ -1,3 +1,4 @@
+import { tabStore } from './storage'
 import type { MatchReply } from '../shared/cricket'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
@@ -26,7 +27,7 @@ import {
   type Bucket,
   type Prediction,
 } from '../shared/cricket'
-import { api, path, type Live } from './live'
+import { api, path, getToken, type Live } from './live'
 
 export function Auth({ close, done }: { close: () => void; done: (user: User) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -46,7 +47,14 @@ export function Auth({ close, done }: { close: () => void; done: (user: User) =>
         '/api/auth/' + (create ? 'signup' : 'login'),
         data,
       )
-      sessionStorage.setItem('kb-token', res.token)
+      if (!dialog.current?.open) {
+        void fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + res.token },
+        }).catch(() => {})
+        return
+      }
+      tabStore.setItem('kb-token', res.token)
       done(res.user)
       close()
     } catch (err) {
@@ -102,6 +110,7 @@ export function Auth({ close, done }: { close: () => void; done: (user: User) =>
         </button>
         <button
           className="link"
+          disabled={busy}
           type="button"
           onClick={() => {
             setCreate(!create)
@@ -144,11 +153,17 @@ export function Predict({ live, login }: Props) {
   }, [n?.over, n?.cycle, n?.innings])
   async function predict(bucket: Bucket) {
     if (!user) return login()
+    const token = getToken()
     setBusy(true)
     setError('')
     try {
       const res = await api<{ prediction: Prediction }>(path + '/predictions', { ...n, bucket })
-      live.setPredictions((old) => [res.prediction, ...old])
+      if (token !== getToken()) return
+      live.setPredictions((old) =>
+        old.some((p) => p.cycle === n?.cycle && p.innings === n.innings && p.over === n.over)
+          ? old
+          : [res.prediction, ...old],
+      )
       live.refreshPredictions()
     } catch (e) {
       setError((e as Error).message)
@@ -186,6 +201,7 @@ export function Predict({ live, login }: Props) {
                 key={bucket}
                 onClick={() => predict(bucket)}
                 disabled={busy || !!selected || status !== 'Live'}
+                aria-pressed={selected?.bucket === bucket}
                 className={selected?.bucket === bucket ? 'picked' : ''}
               >
                 {bucket.replace('-', '–')}
@@ -346,6 +362,7 @@ export function Fans({
     }
   }
   async function send(value: string) {
+    if (busy) return
     if (!ask && !user) return login()
     if (!value.trim() || busy) return
     setError('')
@@ -373,11 +390,21 @@ export function Fans({
   return (
     <section className="panel fans" id="fans">
       <div className="fan-tabs">
-        <button className={!ask ? 'chosen' : ''} onClick={() => switchTab(false)}>
+        <button
+          aria-pressed={!ask}
+          className={!ask ? 'chosen' : ''}
+          disabled={busy}
+          onClick={() => switchTab(false)}
+        >
           <MessageCircle />
           Fan chat
         </button>
-        <button className={ask ? 'chosen' : ''} onClick={() => switchTab(true)}>
+        <button
+          aria-pressed={ask}
+          className={ask ? 'chosen' : ''}
+          disabled={busy}
+          onClick={() => switchTab(true)}
+        >
           <Sparkles />
           Ask the match
         </button>
@@ -527,7 +554,8 @@ export function Fans({
         <input
           value={text}
           maxLength={300}
-          disabled={busy || status !== 'Live'}
+          readOnly={busy}
+          disabled={status !== 'Live'}
           onChange={(e) => setText(e.target.value)}
           aria-label={ask ? 'Match question' : 'Chat message'}
           placeholder={
@@ -545,6 +573,7 @@ export function Fans({
         {ask && Speech && (
           <button
             type="button"
+            disabled={busy || status !== 'Live'}
             aria-label="Voice question"
             aria-pressed={listening}
             className={listening ? 'listening' : ''}

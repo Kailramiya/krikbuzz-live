@@ -122,15 +122,19 @@ function Worm({ balls, b }: { balls: Ball[]; b: Ball }) {
 type Timeline = { balls: Ball[]; seq: number }
 export function Insights({
   snapshot,
+  status,
   moment,
   goLive,
 }: {
   snapshot: Snapshot
+  status: string
   moment: number | null
   goLive: () => void
 }) {
   const [paused, setPaused] = useState<Timeline | null>(null)
   const [playing, play] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const [failed, setFailed] = useState(false)
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [load, setLoad] = useState<number | null>(moment)
@@ -149,6 +153,7 @@ export function Insights({
     let ignore = false
     play(false)
     setBusy(true)
+    setFailed(false)
     setNotice('')
     const local = snapshot.balls.some((b) => b.seq === load)
     const fetchMoment = local
@@ -156,10 +161,16 @@ export function Insights({
       : api<Timeline>(path + '/moments/' + load)
     fetchMoment
       .then((m) => {
-        if (!ignore) setPaused(m)
+        if (!ignore) {
+          if (!m.balls.some((b) => b.seq === m.seq)) throw new Error('Missing delivery')
+          setPaused(m)
+        }
       })
       .catch(() => {
-        if (!ignore) setNotice('That replay is unavailable. Check your connection and try again.')
+        if (!ignore) {
+          setFailed(true)
+          setNotice('That replay is unavailable.')
+        }
       })
       .finally(() => {
         if (!ignore) setBusy(false)
@@ -167,7 +178,7 @@ export function Insights({
     return () => {
       ignore = true
     }
-  }, [load])
+  }, [load, retry])
   useEffect(() => {
     if (!playing || !paused) return
     if (idx >= balls.length - 1) {
@@ -180,6 +191,10 @@ export function Insights({
   function seek(index: number) {
     play(false)
     setNotice('')
+    if (!balls[index]) return
+    setFailed(false)
+    setLoad(null)
+    setBusy(false)
     setPaused({ balls, seq: balls[index].seq })
   }
   function resume() {
@@ -190,6 +205,9 @@ export function Insights({
     setBusy(false)
     goLive()
   }
+  useEffect(() => {
+    if (paused) history.replaceState(null, '', '/?ball=' + paused.seq)
+  }, [paused?.seq])
   async function share() {
     const url = new URL('/', location.origin)
     url.searchParams.set('ball', String(b.seq))
@@ -229,7 +247,7 @@ export function Insights({
         <div className="timeline">
           <div className="view-context">
             <span>
-              {paused ? 'Replay' : 'Live'} · Match {b.cycle}
+              {paused ? 'Replay' : status} · Match {b.cycle}
             </span>
             <b>
               {teams[i.team]} · {overs(i.legalBalls)} ov
@@ -238,6 +256,7 @@ export function Insights({
           <Worm balls={balls} b={b} />
           <div className="replay">
             <button
+              disabled={balls.length < 2 || busy}
               aria-label={playing ? 'Pause replay' : 'Play replay'}
               onClick={() => {
                 if (!playing) seek(idx === balls.length - 1 ? 0 : idx)
@@ -274,7 +293,7 @@ export function Insights({
               <strong>
                 {b.bowler.split(' ').at(-1)} to {b.batter.split(' ').at(-1)}
               </strong>{' '}
-              · Ball {idx + 1} of {balls.length}
+              · #{b.seq} · {idx + 1} of {balls.length}
               <br />
               {b.commentary}
             </p>
@@ -298,6 +317,18 @@ export function Insights({
           {(busy || notice) && (
             <p className="notice" role="status">
               {busy ? 'Opening replay…' : notice}
+              {failed && !busy && (
+                <>
+                  <button className="link" onClick={() => setRetry((r) => r + 1)}>
+                    Retry replay
+                  </button>
+                  {!paused && (
+                    <button className="link" onClick={resume}>
+                      Return to live
+                    </button>
+                  )}
+                </>
+              )}
             </p>
           )}
         </div>

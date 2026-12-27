@@ -1,3 +1,4 @@
+import { tabStore } from './storage'
 import { createRoot } from 'react-dom/client'
 import { useState } from 'react'
 import {
@@ -25,6 +26,7 @@ const initial = Number.isSafeInteger(requested) && requested > 0 ? requested : n
 function App() {
   const live = useLive()
   const { snapshot, status, user, setUser, setPredictions, result } = live
+  const [view, setView] = useState(0)
   const [moment, setMoment] = useState<number | null>(initial)
   const [tab, setTab] = useState(initial ? 2 : 0),
     [auth, setAuth] = useState(false),
@@ -32,7 +34,8 @@ function App() {
     [side, setSide] = useState('')
   const login = () => setAuth(true)
   function select(n: number, seq: number | null = null) {
-    if (!seq && location.search) history.replaceState(null, '', '/')
+    if (n === 2) setView((v) => v + 1)
+    if (seq || location.search) history.replaceState(null, '', seq ? '/?ball=' + seq : '/')
     setMoment(seq)
     setTab(n)
     setSide('')
@@ -41,11 +44,19 @@ function App() {
   function focus(id: string, q = false) {
     setSide(q ? 'ask' : id)
     setAsk(q)
-    document.getElementById(id)?.scrollIntoView({ block: 'start' })
+    requestAnimationFrame(() => {
+      const panel = document.getElementById(id)
+      panel?.scrollIntoView({ block: 'start' })
+      panel
+        ?.querySelector<HTMLElement>(
+          id === 'predict' ? '.options button:enabled' : '.composer input',
+        )
+        ?.focus({ preventScroll: true })
+    })
   }
   function logout() {
     void api('/api/auth/logout', {}).catch(() => {})
-    sessionStorage.removeItem('kb-token')
+    tabStore.removeItem('kb-token')
     setUser(null)
     setPredictions([])
   }
@@ -97,7 +108,7 @@ function App() {
         ) : (
           <>
             {status !== 'Live' && (
-              <div className="offline">
+              <div className="offline" role="status">
                 <WifiOff size={16} />
                 {status} · Last update{' '}
                 {new Date(snapshot.balls.at(-1)?.timestamp || Date.now()).toLocaleTimeString()}
@@ -112,7 +123,7 @@ function App() {
               </div>
             )}
             <Banner game={snapshot.game} status={status} last={snapshot.balls.at(-1)} />
-            <div className="mobile-tabs">
+            <div className="mobile-tabs" role="navigation" aria-label="Match views">
               {['Live', 'Scorecard', 'Insights', 'Leaderboard'].map((label, n) => (
                 <button
                   key={label}
@@ -129,8 +140,9 @@ function App() {
                 <div role="status">
                   <strong>While you were away</strong>
                   <p>
-                    {live.missed.count} deliveries · {live.missed.runs} runs · {live.missed.wickets}{' '}
-                    wickets
+                    {live.missed.count} {live.missed.count === 1 ? 'delivery' : 'deliveries'} ·{' '}
+                    {live.missed.runs} {live.missed.runs === 1 ? 'run' : 'runs'} ·{' '}
+                    {live.missed.wickets} {live.missed.wickets === 1 ? 'wicket' : 'wickets'}
                   </p>
                 </div>
                 <button
@@ -158,7 +170,13 @@ function App() {
                 ) : tab === 1 ? (
                   <Scorecard {...snapshot} replay={(seq) => select(2, seq)} />
                 ) : tab === 2 ? (
-                  <Insights snapshot={snapshot} moment={moment} goLive={() => select(2)} />
+                  <Insights
+                    key={view}
+                    status={status}
+                    snapshot={snapshot}
+                    moment={moment}
+                    goLive={() => select(2)}
+                  />
                 ) : (
                   <Standings live={live} replay={(seq) => select(2, seq)} />
                 )}
@@ -178,22 +196,32 @@ function App() {
               </aside>
             </div>
             <nav className="bottom" aria-label="Match shortcuts">
-              <button className={!side ? 'chosen' : ''} onClick={() => select(0)}>
+              <button
+                aria-pressed={!side}
+                className={!side ? 'chosen' : ''}
+                onClick={() => select(0)}
+              >
                 <Activity />
                 Match
               </button>
               <button
+                aria-pressed={side === 'predict'}
                 className={side === 'predict' ? 'chosen' : ''}
                 onClick={() => focus('predict')}
               >
                 <Target />
                 Predict
               </button>
-              <button className={side === 'fans' ? 'chosen' : ''} onClick={() => focus('fans')}>
+              <button
+                aria-pressed={side === 'fans'}
+                className={side === 'fans' ? 'chosen' : ''}
+                onClick={() => focus('fans')}
+              >
                 <MessageCircle />
                 Chat
               </button>
               <button
+                aria-pressed={side === 'ask'}
                 className={side === 'ask' ? 'chosen' : ''}
                 onClick={() => focus('fans', true)}
               >
@@ -208,6 +236,7 @@ function App() {
         <Auth
           close={() => setAuth(false)}
           done={(u) => {
+            live.clearError()
             setUser(u)
             live.refreshPredictions()
           }}
