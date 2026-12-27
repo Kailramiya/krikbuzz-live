@@ -20,7 +20,7 @@ export function roll(seed:number){
 function innings(team:number){
  return {team,runs:0,wickets:0,legalBalls:0,extras:0,striker:0,other:1,freeHit:false,partnership:0,
  bat:squads[team].map(name=>({name,runs:0,balls:0,fours:0,sixes:0,out:''})),
- bowl:[9,10,7,8,5].map(i=>({name:squads[1-team][i],balls:0,runs:0,wickets:0})),
+ bowl:[9,10,7,8,team===0?6:5].map(i=>({name:squads[1-team][i],balls:0,runs:0,wickets:0})),
  totals:[] as number[],done:false}
 }
 export type Innings=ReturnType<typeof innings>
@@ -73,3 +73,4 @@ export type User={id:string,name:string,email:string,role:'fan'|'admin'}
 export type Chat={id:number,name:string,text:string,timestamp:number}
 export type Rank={id:string,name:string,points:number,correct:number,total:number}
 export type Prediction={cycle:number,innings:number,over:number,bucket:Bucket,status:string,points:number}
+export type Summary={cycle:number,innings:number,team:number,title:string,highlights:string[],ai:boolean}

@@ -70,7 +70,9 @@ describe('verified AI data',()=>{
  })
  it('discards ungrounded generated commentary',async()=>{
  expect(await variants(model('Another six from {batter} for 999!'),'6')).toEqual([])
- expect(await variants(model('{batter} picks up four.'),'4')).toEqual(['{batter} picks up four.'])
+ expect(await variants(model('Three runs, a boundary'),'3')).toEqual(['Three runs. {batter} runs three off {bowler}.'])
+ expect(await variants(model('A swift boundary, three runs for {batter}'),'3')).toEqual([])
+ expect(await variants(model('Four!'),'4')).toEqual(['Four! {batter} finds the boundary off {bowler}.'])
  })
 })
 it('reads chat completion envelopes returned by the hosted model',async()=>{

@@ -1,5 +1,5 @@
-import {memo,useState} from 'react'
-import {Activity, ChartNoAxesColumn, ChevronDown, Radio, Trophy} from 'lucide-react'
+import {memo,useState,useEffect,useRef} from 'react'
+import {Activity, ChartNoAxesColumn, ChevronDown, Radio, Trophy, Sparkles} from 'lucide-react'
 import {current,overs,rate,teams,type Ball,type Game,type Innings,type Outcome,type Rank,type User} from '../shared/cricket'
 import type {Snapshot} from './live'
 export const Stadium=memo(function Stadium(){
@@ -40,7 +40,15 @@ export function Flag({team}:{team:number}){
 }
 export function Banner({game:g,status}:{game:Game,status:string}){
  const i=current(g),first=g.innings[0],chase=g.innings.length===2,need=first.runs+1-i.runs
- return <section className="banner" aria-label="Live match score">
+ const banner=useRef<HTMLElement>(null)
+ const [compact,setCompact]=useState(false)
+ useEffect(()=>{
+ const observer=new IntersectionObserver(([entry])=>setCompact(entry.boundingClientRect.bottom<0))
+ observer.observe(banner.current!)
+ return ()=>observer.disconnect()
+ },[])
+ return <>{compact&&<div className="compact"><div className="wrap"><span className="status"><i/>{status}</span><b>{teams[i.team]} {i.runs}/{i.wickets} ({overs(i.legalBalls)})</b><span>{chase&&!i.done?'Need '+need+' off '+(30-i.legalBalls):'CRR '+rate(i.runs,i.legalBalls).toFixed(2)}</span></div></div>}
+ <section ref={banner} className="banner" aria-label="Live match score">
  <Stadium/>
  <div className="banner-meta"><span className={'status '+(status!=='Live'?'paused':'')}><i/>{status}</span><span>5 overs</span><i/> <span>Simulated match</span></div>
  <h1 className="sr-only">India vs Australia</h1>
@@ -53,11 +61,11 @@ export function Banner({game:g,status}:{game:Game,status:string}){
  <div className="versus">vs</div></div>
  <div className="situation" role="status">{g.result|| (chase?teams[i.team]+' need '+need+' run'+(need!==1?'s':'')+' from '+(30-i.legalBalls)+' balls':first.done?teams[1-first.team]+' need '+(i.runs+1)+' to win':teams[i.team]+' won the toss and elected to bat')}</div>
  <div className="rates"><span>CRR <b>{rate(i.runs,i.legalBalls).toFixed(2)}</b></span>{chase&&!g.result?<><span>RRR <b>{rate(need,30-i.legalBalls).toFixed(2)}</b></span><span>Target <b>{first.runs+1}</b></span></>:<span>Innings <b>{g.innings.length}/2</b></span>}</div>
- </section>
+ </section></>
 }
 function Chip({value}:{value?:Outcome}){return <span className={'chip c'+value}>{value==='0'?'•':value}</span>}
 function Figures({i,full=false}:{i:Innings,full?:boolean}){
- const bowl=i.bowl[Math.min(4,Math.floor(i.legalBalls/6))]
+ const bowl=i.bowl[Math.max(0,i.totals.length-1)]
  const batters=full?i.bat.filter((p,k)=>p.balls||(!i.done&&[i.striker,i.other].includes(k))):[i.bat[i.striker],i.bat[i.other]]
  return <div className="figures">
  <table><thead><tr><th>Batting</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead>
@@ -83,8 +91,11 @@ export function Feed({snapshot:{game,balls}}:{snapshot:Snapshot}){
 function Delivery({b}:{b:Ball}){
  return <article className="delivery"><time>{b.over-1}.{b.ball}</time><Chip value={b.outcome}/><div><strong>{b.bowler.split(' ').at(-1)} to {b.batter.split(' ').at(-1)}</strong><p>{b.commentary}</p></div><small>{b.score.runs}/{b.score.wickets}</small></article>
 }
-export function Scorecard({game}:{game:Game}){
- return <>{game.innings.map(i=><section key={i.team} className="panel">
+export function Scorecard({game,summary}:Snapshot){
+ return <>{summary&&<section className="panel highlights"><h2><Sparkles/>{summary.cycle===game.cycle?'Innings highlights':'Previous match highlights'}</h2>
+ <p>{teams[summary.team]} batting · {summary.title}</p>
+ <ol>{summary.highlights.map(h=><li key={h}>{h}</li>)}</ol>
+ </section>}{game.innings.map(i=><section key={i.team} className="panel">
  <div className="panel-title"><h2><Flag team={i.team}/>{teams[i.team]}</h2><strong>{i.runs}/{i.wickets} ({overs(i.legalBalls)})</strong></div>
  <Figures i={i} full/>
  <div className="extras">Extras <b>{i.extras}</b></div>

@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react'
-import {deliver,type Ball,type Game,type User,type Rank,type Prediction,type Chat} from '../shared/cricket'
+import {deliver,type Ball,type Game,type User,type Rank,type Prediction,type Chat,type Summary} from '../shared/cricket'
 export const path='/api/matches/demo'
 export function getToken(){return sessionStorage.getItem('kb-token')}
 export async function api<T>(endpoint:string,data?:object):Promise<T>{
@@ -11,7 +11,7 @@ export async function api<T>(endpoint:string,data?:object):Promise<T>{
  if(!res.ok)throw new Error((body.error||'Request failed')+(body.retryAfter?' Retry in '+body.retryAfter+'s.':''))
  return body as T
 }
-export type Snapshot={game:Game,balls:Ball[],ai:boolean}
+export type Snapshot={game:Game,balls:Ball[],ai:boolean,summary?:Summary}
 function cached():Snapshot|null{
  try{return JSON.parse(localStorage.getItem('kb-score-v1')||'null')}catch{return null}
 }
@@ -46,14 +46,15 @@ export function useLive(){
  store({...snap,game,balls:[...snap.balls.filter(b=>b.cycle===m.cycle),m]})
  if(m.seq===1||snap.balls.length===1){setRanks([]);refreshPredictions()}
  }else if(m.type==='sync_complete'){
- store({...snap,game:m.game,ai:m.ai})
+ store({...snap,game:m.game,ai:m.ai,summary:m.summary})
  retry=0;setStatus('Live');setError('');hydrate()
  }else if(m.type==='chat')setMessages(old=>old.some(a=>a.id===m.id)?old:[...old.slice(-59),m])
  else if(m.type==='leaderboard')setRanks(m.leaderboard)
  else if(m.type==='prediction_result')refreshPredictions()
  else if(m.type==='match_end'){
  setResult(m.result);clearTimeout(notice);notice=window.setTimeout(()=>setResult(''),6500)
- }else if(m.type==='commentary')store({...snap,balls:snap.balls.map(b=>b.seq===m.ballSeq?{...b,commentary:m.commentary,source:'ai'}:b)})
+ }else if(m.type==='summary')store({...snap,summary:m.summary})
+ else if(m.type==='commentary')store({...snap,balls:snap.balls.map(b=>b.seq===m.ballSeq?{...b,commentary:m.commentary,source:'ai'}:b)})
  }
  function schedule(){
  if(disposed)return

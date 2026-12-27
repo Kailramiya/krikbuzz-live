@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { Accounts,fail,signup,login,type Secrets } from './auth'
-import { ask,moderate,commentary,variants } from './ai'
+import { ask,moderate,commentary,variants,summarize } from './ai'
 import { fresh,deliver,current,eligible,reward,buckets,roll,type Game,type Ball,type Bucket,type Outcome } from '../shared/cricket'
 type Env=Secrets&{MATCH:DurableObjectNamespace<Match>,AI?:Ai}
 const interval=2500
@@ -35,10 +35,11 @@ export class Match extends DurableObject<Env>{
  const db=this.db=ctx.storage.sql
  this.accounts=new Accounts(db,env)
  db.exec('CREATE TABLE IF NOT EXISTS balls(seq INTEGER PRIMARY KEY, start INTEGER, data TEXT)')
- db.exec('CREATE TABLE IF NOT EXISTS predictions(user_id TEXT,cycle INTEGER,innings INTEGER, over INTEGER,bucket TEXT,points INTEGER DEFAULT 0,status TEXT DEFAULT pending\,PRIMARY KEY(user_id,cycle,innings,over))')
+ db.exec("CREATE TABLE IF NOT EXISTS predictions(user_id TEXT,cycle INTEGER,innings INTEGER, over INTEGER,bucket TEXT,points INTEGER DEFAULT 0,status TEXT DEFAULT 'pending',PRIMARY KEY(user_id,cycle,innings,over))")
  db.exec('CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY, user_id TEXT,text TEXT,timestamp INTEGER)')
  db.exec('CREATE TABLE IF NOT EXISTS commentary_cache(event TEXT PRIMARY KEY, variants TEXT)')
- for(const row of db.exec('SELECT * FROM commentary_cache'))this.library.set(row.event as Outcome,JSON.parse(String(row.variants)))
+ db.exec('CREATE TABLE IF NOT EXISTS innings_summaries(seq INTEGER PRIMARY KEY, data TEXT)')
+ for(const row of db.exec("SELECT * FROM commentary_cache WHERE event LIKE 'v2:%'"))this.library.set(String(row.event).slice(3) as Outcome,JSON.parse(String(row.variants)))
  const last=db.exec('SELECT start FROM balls ORDER BY seq DESC LIMIT 1').toArray()[0]
  if(last){
  this.start=Number(last.start)
@@ -70,15 +71,21 @@ export class Match extends DurableObject<Env>{
  recent.push(now);this.windows.set(key,recent)
  if(this.windows.size>2000)for(const [k,list] of this.windows)if(list.at(-1)!<=now-60000)this.windows.delete(k)
  }
- private snapshot(){return {id:'demo',matchId:'demo',seq:this.game.seq,cycle:this.game.cycle,innings:this.game.innings.length,over:current(this.game).totals.length,nextPrediction:eligible(this.game),game:this.game,serverTime:Date.now(),ai:!!this.env.AI}}
+ private snapshot(){
+ const summary=this.db.exec<{data:string}>('SELECT data FROM innings_summaries ORDER BY seq DESC LIMIT 1').toArray()[0]
+ return {summary:summary?JSON.parse(summary.data):null,id:'demo',matchId:'demo',seq:this.game.seq,cycle:this.game.cycle,innings:this.game.innings.length,over:current(this.game).totals.length,nextPrediction:eligible(this.game),game:this.game,serverTime:Date.now(),ai:!!this.env.AI}}
  private async enrich(b:Ball){
  const lines=await variants(this.env.AI!,b.outcome)
  if(!lines.length)return
  this.library.set(b.outcome,lines)
- this.db.exec('INSERT OR REPLACE INTO commentary_cache VALUES(?,?)',b.outcome,JSON.stringify(lines))
- b.commentary=commentary(b,lines);b.source='ai'
- this.db.exec('UPDATE balls SET data=? WHERE seq=?',JSON.stringify(b),b.seq)
- this.broadcast({type:'commentary',ballSeq:b.seq,commentary:b.commentary})
+ this.db.exec('INSERT OR REPLACE INTO commentary_cache VALUES(?,?)','v2:'+b.outcome,JSON.stringify(lines))
+ // Repair any provisional commentary from the warm-up window, preserving scores.
+ for(const ball of this.balls(Math.max(0,b.seq-500))){
+ if(ball.outcome!==b.outcome)continue
+ ball.commentary=commentary(ball,lines);ball.source='ai'
+ this.db.exec('UPDATE balls SET data=? WHERE seq=?',JSON.stringify(ball),ball.seq)
+ if(ball.cycle===this.game.cycle)this.broadcast({type:'commentary',ballSeq:ball.seq,commentary:ball.commentary})
+ }
  }
  private tick(){
  const g=structuredClone(this.game)
@@ -105,10 +112,16 @@ export class Match extends DurableObject<Env>{
  this.broadcast({type:'prediction_result',cycle:b.cycle,innings:b.innings,over:b.over,runs:i.totals[b.over-1]})
  this.broadcast({type:'leaderboard',leaderboard:this.leaderboard()})
  }
- if(b.inningsEnd)this.broadcast({type:'innings_end',innings:b.innings,score:b.score})
+ if(b.inningsEnd){
+ this.broadcast({type:'innings_end',innings:b.innings,score:b.score})
+ this.ctx.waitUntil(summarize(this.env.AI,g).then(summary=>{
+ this.db.exec('INSERT OR IGNORE INTO innings_summaries VALUES(?,?)',b.seq,JSON.stringify(summary))
+ this.broadcast({type:'summary',summary})
+ }))
+ }
  if(g.result)this.broadcast({type:'match_end',result:g.result})
  if(this.env.AI&&!lines&&Date.now()>(this.pending.get(b.outcome)||0)){
- this.pending.set(b.outcome,Date.now()+60000)
+ this.pending.set(b.outcome,Date.now()+15000)
  this.ctx.waitUntil(this.enrich(b).catch(()=>console.warn('Commentary delayed',b.seq)))
  }
  return b

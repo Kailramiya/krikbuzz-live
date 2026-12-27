@@ -33,7 +33,7 @@ function App(){
  <Banner game={snapshot.game} status={status}/>
  <div className="mobile-tabs"><button className={tab===0?'chosen':''} onClick={()=>select(0)}>Live</button><button className={tab===1?'chosen':''} onClick={()=>select(1)}><ClipboardList/>Scorecard</button><button className={tab===2?'chosen':''} onClick={()=>select(2)}><Trophy/>Leaderboard</button></div>
  <div className="columns">
- <div className="stack left">{tab===0?<Feed snapshot={snapshot}/>:tab===1?<Scorecard game={snapshot.game}/>:<Leaderboard ranks={live.ranks} user={user}/>}</div>
+ <div className="stack left">{tab===0?<Feed snapshot={snapshot}/>:tab===1?<Scorecard {...snapshot}/>:<Leaderboard ranks={live.ranks} user={user}/>}</div>
  <aside className="stack"><Predict live={live} login={login}/><Fans live={live} login={login} ask={ask} switchTab={v=>{setAsk(v);setSide(v?'ask':'fans')}}/></aside>
  </div>
  <nav className="bottom" aria-label="Match shortcuts">

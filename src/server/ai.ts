@@ -28,10 +28,41 @@ export function commentary(b:Ball,lines?:string[]){
  const choices=lines?.length?lines:local[b.outcome]
  return choices[b.seq%choices.length].replaceAll('{batter}',b.batter).replaceAll('{bowler}',b.bowler)
 }
+// Only phrases about the actual delivery are permitted. Never accept fielding,
+// shot direction, margins, speed, milestones or numbers invented by the model.
+const phrases:Record<Outcome,string[]>={
+ '0':['No run','Dot ball','A dot ball','No runs','No run scored','Nothing added','A dot','Score unchanged'],
+ '1':['One run','A single','Single','One added','One more run','One','A run'],
+ '2':['Two runs','A pair of runs','Two more runs','Two','A double'],
+ '3':['Three runs','Three more runs','Three','A triple'],
+ '4':['Four','Four runs','A boundary','Boundary','Four more runs','A four'],
+ '6':['Six','Six runs','A six','Six more runs','Over the rope for six'],
+ W:['Wicket','Out','Bowled','Wicket falls','Bowled out'],
+ Wd:['Wide','A wide','Wide ball','A wide ball','One wide'],
+ Nb:['No-ball','No ball','A no-ball','A no ball','Free hit coming']
+}
+export function verifiedLine(key:Outcome,raw:string){
+ const line=raw.trim().replace(/^[*\-\s]+/,'').replace(/[.!]+$/,'')
+ const phrase=phrases[key].find(p=>p.toLowerCase()===line.toLowerCase())
+ if(!phrase)return
+ const lead=phrase+(['4','6','W'].includes(key)?'! ':'. ')
+ const ending:Record<Outcome,string>={
+ '0':'{batter} cannot score off {bowler}.',
+ '1':'{batter} rotates the strike off {bowler}.',
+ '2':'{batter} takes a pair off {bowler}.',
+ '3':'{batter} runs three off {bowler}.',
+ '4':'{batter} finds the boundary off {bowler}.',
+ '6':'{batter} clears the rope off {bowler}.',
+ W:'{bowler} bowls {batter}.',
+ Wd:'One extra from {bowler}, and the ball must be bowled again.',
+ Nb:'{bowler} concedes an extra and a free hit.'
+ }
+ return lead+ending[key]
+}
 export async function variants(ai:Ai,key:Outcome){
- const raw=await generate(ai,'Write three short, different cricket commentary lines using ONLY the supplied event. Keep the literal placeholders {batter} and {bowler} where relevant. No digits, field positions, spin, speed, match context or shot details. Repeat the same run value in words. Plain lines without bullets.',local[key][0],150)
- const marker={W:/wicket|bowl(?:s|ed)\b/i,Wd:/wide/i,Nb:/no.ball/i,'0':/dot|no run/i,'1':/single|one/i,'2':/two|pair/i,'3':/three/i,'4':/four/i,'6':/six/i}[key]
- return raw.split('\n').map(x=>x.trim()).filter(x=>x.length<115 && /\{(batter|bowler)\}/.test(x)&&marker.test(x)&& !/\d|hundred|fifty|century|target|wins|streak|consecutive|record/i.test(x)&&!Object.entries({W:'wicket',Wd:'wide',Nb:'no.ball',0:'dot',1:'single',2:'two',3:'three',4:'four',6:'six'}).some(([k,word])=>key!==k&&new RegExp('\\b'+word+'\\b','i').test(x)))
+ const raw=await generate(ai,'Write three brief cricket commentary headlines for this one event. Output only valid phrases from the supplied vocabulary, one per line. No numbering or explanations.',JSON.stringify({event:local[key][0],vocabulary:phrases[key]}),45)
+ const unique=new Set(raw.split(/[\n,;]+/).map(s=>verifiedLine(key,s)).filter((s):s is string=>!!s))
+ return [...unique]
 }
 export async function moderate(ai:Ai|undefined,text:string){
  const normalized=text.normalize('NFKC').toLowerCase().replace(/[\u200b-\u200f]/g,'')
@@ -64,6 +95,8 @@ export async function ask(ai:Ai|undefined,q:string,g:Game){
  intent=Object.keys(intents).find(k=>k===result.toLowerCase()) || (result.toLowerCase()==='unknown'?'unknown':Object.entries(intents).find(([,re])=>re.test(key))?.[0])
  if(intent){if(cache.size>250)cache.clear();cache.set(key,intent)}
  }
+ if(/most|leading/.test(key)&&/fours|sixes/.test(key))intent=key.includes('fours')?'fours':'sixes'
+ if(/top scorer|leading run scorer|most runs/.test(key))intent='top'
  return answer(g,key,intent)
 }
 export function answer(g:Game,q:string,intent?:string){
@@ -89,8 +122,9 @@ export function answer(g:Game,q:string,intent?:string){
  case 'strike':return player?player.name+' has a strike rate of '+rate(player.runs,player.balls,100).toFixed(2)+'.':refusal
  case 'fours':case 'sixes':{
  if(player)return player.name+' has '+player[intent]+' '+intent+'.'
- if(/\b(hit|by|did|has)\b/.test(q)&&!/were hit/.test(q))return refusal
+ 
  if(/most/.test(q))return top(bat.map(b=>({name:b.name,value:b[intent]})),intent)
+ if(/\b(hit|by|did|has)\b/.test(q)&&!/were hit/.test(q))return refusal
  return bat.reduce((n,b)=>n+b[intent],0)+' '+intent+' in the match.'
  }
  case 'previous':return i.legalBalls>=6?'The last complete over went for '+i.totals[Math.floor(i.legalBalls/6)-1]+' runs.':refusal
@@ -99,4 +133,21 @@ export function answer(g:Game,q:string,intent?:string){
  case 'result':return g.result||refusal
  default:return refusal
  }
+}
+
+export async function summarize(ai:Ai|undefined,g:Game){
+ const i=current(g)
+ const top=Math.max(...i.bat.map(b=>b.runs))
+ const best=Math.max(...i.bowl.map(b=>b.wickets))
+ const most=Math.max(...i.totals)
+ const scorers=i.bat.filter(b=>b.balls&&b.runs===top).map(b=>b.name).join(', ')
+ const bowlers=i.bowl.filter(b=>b.wickets===best).map(b=>b.name).join(', ')
+ const facts={
+ batting:scorers?'Top score · '+scorers+' ('+top+')':'No runs off the bat',
+ bowling:best?'Most wickets · '+bowlers+' ('+best+')':'No wickets fell',
+ scoring:'Most productive over · '+(i.totals.indexOf(most)+1)+' ('+most+' runs)'
+ }
+ const raw=await generate(ai,'As a cricket editor, rank three highlights by impact for this innings. Reply with the three keys batting, bowling, scoring once each in your chosen order, separated by commas.',JSON.stringify(facts),25)
+ const order=[...new Set(raw.toLowerCase().match(/batting|bowling|scoring/g))] as (keyof typeof facts)[]
+ return {cycle:g.cycle,innings:g.innings.length,team:i.team,title:g.result||'Innings break · '+(i.runs+1)+' to win',highlights:order.length===3?order.map(k=>facts[k]):Object.values(facts),ai:order.length===3}
 }
