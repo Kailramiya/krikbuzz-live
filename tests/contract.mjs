@@ -93,7 +93,7 @@ if (!process.env.BASE_URL) {
   await call(path + '/chat', { text: 'What a match!' }, 201)
 }
 const a = await call(path + '/ask', { question: 'Who is the top scorer?' })
-assert.match(a.answer, /runs/)
+assert.match(a.answer, /run[s]?\./)
 const b = await call(path + '/ask', { question: 'What will the score be tomorrow?' })
 assert.match(b.answer, /recorded/)
 await call('/api/auth/logout', {})

@@ -58,6 +58,7 @@ try {
   await page.goto(base + '/?ball=' + seq.split(' ')[2])
   await page.waitForSelector('.history-links')
   await click('Back to live')
+  await page.waitForSelector('.status:not(.paused)')
   await context.setOffline(true)
   await page.waitForSelector('.offline')
   await page.waitForTimeout(6100)

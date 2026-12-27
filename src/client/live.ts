@@ -180,6 +180,7 @@ export function useLive() {
     }
     function schedule() {
       if (disposed) return
+      if (snap) seenLive = true
       setStatus(navigator.onLine ? 'Reconnecting' : 'Offline')
       clearTimeout(timer)
       timer = window.setTimeout(connect, Math.min(10000, 500 * 2 ** retry++) + Math.random() * 300)

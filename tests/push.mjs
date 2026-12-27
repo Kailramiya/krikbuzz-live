@@ -2,7 +2,8 @@
 import { chromium } from 'playwright-core'
 import { strict as assert } from 'node:assert'
 import { setTimeout as sleep } from 'node:timers/promises'
-const base = 'http://localhost:8787'
+const live = process.argv.includes('--live')
+const base = live ? 'https://krikbuzz-live-app.aman-matchday.workers.dev' : 'http://localhost:8787'
 const context = await chromium.launchPersistentContext('output/push-profile', {
   channel: 'chrome',
   permissions: ['notifications'],
@@ -26,16 +27,18 @@ try {
   })
   const { token } = await login.json()
   assert.ok(token)
-  const admin = await (
-    await fetch(base + '/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({
-        email: process.env.ADMIN_EMAIL,
-        password: process.env.ADMIN_PASSWORD,
-      }),
-    })
-  ).json()
-  assert.equal(admin.user.role, 'admin')
+  const admin = live
+    ? null
+    : await (
+        await fetch(base + '/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: process.env.ADMIN_EMAIL,
+            password: process.env.ADMIN_PASSWORD,
+          }),
+        })
+      ).json()
+  if (!live) assert.equal(admin.user.role, 'admin')
   const next = () =>
     fetch(base + '/api/matches/demo/simulate', {
       method: 'POST',
@@ -61,12 +64,37 @@ try {
   let verified = false
   for (let attempt = 0; attempt < 3; attempt++) {
     const match = await current()
-    if (match.game.result) await next()
+    if (match.game.result) {
+      if (live) {
+        await sleep(3200)
+        continue
+      }
+      await next()
+    }
     await page.getByRole('button', { name: 'Wicket alerts' }).click()
     const enable = page.getByText('Notify me for this match', { exact: true })
     await enable.click({ timeout: 6000 })
     await page.getByText('Turn off alerts', { exact: true }).waitFor({ timeout: 12000 })
     await page.keyboard.press('Escape')
+    if (live) {
+      console.log('Watching the live feed for a wicket in match', match.cycle)
+      await page.waitForFunction(
+        (c) =>
+          window.wickets.length || JSON.parse(localStorage.getItem('kb-score-v1')).game.cycle !== c,
+        match.cycle,
+        { timeout: 210000 },
+      )
+      await sleep(2000)
+      const seq = await page.evaluate(() => window.wickets.at(-1))
+      if (!seq) continue
+      const replay = await (await fetch(base + '/api/matches/demo/moments/' + seq)).json()
+      const delivery = replay.balls.find((b) => b.seq === seq)
+      assert.equal(delivery.isWicket, true)
+      assert.equal(delivery.cycle, match.cycle)
+      console.log('PASS production Web Push for wicket', seq, 'verified against match archive')
+      verified = true
+      break
+    }
     let b
     for (let j = 0; j < 90; j++) {
       b = await next()
@@ -99,7 +127,20 @@ try {
       .evaluate(async () => {
         const r = await navigator.serviceWorker.ready
         for (const n of await r.getNotifications()) n.close()
-        await (await r.pushManager.getSubscription())?.unsubscribe()
+        const sub = await r.pushManager.getSubscription()
+        const token = sessionStorage.getItem('kb-token')
+        if (token && sub)
+          await fetch('/api/matches/demo/alerts', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + token },
+            body: JSON.stringify({ action: 'disable', endpoint: sub.endpoint }),
+          })
+        if (token)
+          await fetch('/api/auth/logout', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + token },
+          })
+        await sub?.unsubscribe()
       })
       .catch(() => {})
   await context.close()

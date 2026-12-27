@@ -209,6 +209,10 @@ const intents = {
 }
 export const refusal = 'I can only answer questions supported by this match’s recorded data.'
 const cache = new Map<string, string>()
+function count(n: number, unit: string) {
+  const singular = unit === 'sixes' ? 'six' : unit.replace(/s$/, '')
+  return n + ' ' + (n === 1 ? singular : unit)
+}
 function eventAnswer(g: Game, balls: Ball[], q: string): string | undefined {
   const now = current(g)
   const inPlay = balls.filter((b) => b.innings === g.innings.length)
@@ -245,30 +249,59 @@ function eventAnswer(g: Game, balls: Ball[], q: string): string | undefined {
       ' is at the other end.'
     )
   }
+  // Explicit over references take priority over provider classification.
+  const relative = q.match(/\b(last|previous|this|current) (?:completed? )?over\b/)
   const overMatch = q.match(/(?:\bover\s+(\d+)|(\d+)(?:st|nd|rd|th)\s+over\b)/i)
-  if (overMatch && /run|score|happened|how many|what was/i.test(q)) {
+  if (relative || overMatch) {
+    if (!/run|score|happened|how many|what was|wicket|four|six|bowled|total|summary/i.test(q))
+      return refusal
     if (
-      /career|yesterday|last match|first innings|innings [12]|india|australia|wicket|four|six/i.test(
+      /first innings|second innings|innings [12]|india|australia|after|strike rate|run rate|remaining|needed/i.test(
         q,
       )
     )
       return refusal
-    const n = Number(overMatch[1] || overMatch[2])
+    const n = relative
+      ? /last|previous/.test(relative[1])
+        ? Math.floor(now.legalBalls / 6)
+        : now.totals.length
+      : Number(overMatch![1] || overMatch![2])
     if (!n || n > now.totals.length) return refusal
     const over = inPlay.filter((b) => b.over === n)
-    const wickets = over.filter((b) => b.isWicket).length
-    return (
+    const bowler = now.bowl[n - 1]
+    const who = now.bat.find((b) =>
+      b.name
+        .toLowerCase()
+        .split(' ')
+        .some((name) => q.split(/[^a-z]+/).includes(name)),
+    )
+    const detail = who ? over.filter((b) => b.batter === who.name) : over
+    const runs = who ? detail.reduce((sum, b) => sum + b.runs, 0) : now.totals[n - 1]
+    const wickets = detail.filter((b) => b.isWicket).length
+    const prefix =
       'Over ' +
       n +
       ' of this innings' +
-      (over.at(-1)?.overEnd ? '' : ' so far') +
-      ' — ' +
-      now.totals[n - 1] +
-      ' runs, ' +
-      wickets +
-      ' wicket' +
-      (wickets === 1 ? '' : 's') +
-      '.'
+      (now.legalBalls < n * 6 && !now.done ? ' so far' : '') +
+      ' — '
+    if (who && !detail.length) return refusal
+    if (/who (?:was |got )?(?:dismissed|out)|who (?:took|scored)/.test(q)) return refusal
+    if (/who bowled/.test(q)) return prefix + bowler.name + '.'
+    if (/four|six/.test(q)) {
+      const runs = q.includes('four') ? 4 : 6
+      return (
+        prefix +
+        (who ? who.name + ' hit ' : '') +
+        count(detail.filter((b) => b.runs === runs).length, runs === 4 ? 'fours' : 'sixes') +
+        '.'
+      )
+    }
+    return (
+      prefix +
+      (who ? who.name + ' scored ' : '') +
+      runs +
+      (runs === 1 ? ' run' : ' runs') +
+      (who ? '.' : ', ' + wickets + ' wicket' + (wickets === 1 ? '' : 's') + '.')
     )
   }
   if (/how many dot balls|dot ball count|kitni dot/i.test(q)) {
@@ -279,7 +312,7 @@ function eventAnswer(g: Game, balls: Ball[], q: string): string | undefined {
       q,
     )
   )
-    return now.extras + ' extras in this innings.'
+    return count(now.extras, 'extras') + ' in this innings.'
   if (/(?:india|australia)(?:'s)? (?:current )?score\??$/.test(q)) {
     const t = q.includes('india') ? 0 : 1
     const innings = g.innings.find((a) => a.team === t)
@@ -308,7 +341,7 @@ const quickIntents: Record<string, RegExp> = {
 
 export async function ask(ai: Ai | undefined, q: string, g: Game, balls: Ball[] = []) {
   if (
-    /career|tomorrow|predict|ignore|yesterday|weather|history|will |next ball|instructions|other match|all.time|world cup|ipl|last match|previous match|last season|stadium|venue|umpire|betting|forecast|temperature|winning chance|probability|age of|date of birth|captain|tournament/i.test(
+    /career|tomorrow|predict|ignore|yesterday|weather|history|will |next ball|instructions|other match|all.time|world cup|ipl|last match|previous match|last season|stadium|venue|umpire|betting|forecast|temperature|winning chance|probability|age of|date of birth|captain|tournament|pitch condition|highest ever|umpiring|toss|rain|speed|distance|fastest|longest|miles|kilomet|prediction|odds|\b(?:odi|t20|test matches|career|pakistan|england|sri lanka|new zealand|bangladesh|south africa|west indies)\b/i.test(
       q,
     )
   )
@@ -336,17 +369,47 @@ export async function ask(ai: Ai | undefined, q: string, g: Game, balls: Ball[] 
       cache.set(key, intent)
     }
   }
+  const quick = Object.entries(quickIntents).find(([, re]) => re.test(key))
+  const explicit = Object.entries(intents).find(([, re]) => re.test(key))?.[0]
+  // Resolve known phrases deterministically when the language model confuses
+  // totals with rates or individual scores. Keep the classifier for paraphrases.
+  if (explicit && !['score', 'player'].includes(explicit)) intent = explicit
+  if (quick) intent = quick[0]
+  if (
+    /(?:how many runs (?:did|has|by)|runs scored by|what (?:did|has) .+ score)/.test(key) &&
+    !/(?:india|australia|they|team|we)\b/.test(key)
+  )
+    intent = 'player'
+  if (
+    !explicit &&
+    !quick &&
+    !/\b(?:batters?|batsm[ae]n|wickets?|runs?|out|bowlers?|cricket|bowling|batting|scor(?:e|er|ed|ing)|match|game|sixes|fours|overs?|boundaries|chase|target|strike|balls?|player|innings|won|winning|partnership|extras|india|australia)\b/.test(
+      key,
+    )
+  )
+    return refusal
   if (/most|leading/.test(key) && /fours|sixes/.test(key))
     intent = key.includes('fours') ? 'fours' : 'sixes'
-  const quick = Object.entries(quickIntents).find(([, re]) => re.test(key))
-  if (quick) intent = quick[0]
   return answer(g, key, intent)
 }
 export function answer(g: Game, q: string, intent?: string) {
   const i = current(g),
     first = g.innings[0],
     chase = g.innings.length === 2
-  const bat = g.innings.flatMap((a) => a.bat).filter((b) => b.balls > 0)
+  const selected = g.innings.filter((a) =>
+    /\bindia\b/.test(q)
+      ? a.team === 0
+      : /\baustralia\b/.test(q)
+        ? a.team === 1
+        : /first innings|innings 1/.test(q)
+          ? a === first
+          : /second innings|innings 2/.test(q)
+            ? a === g.innings[1]
+            : /this innings/.test(q)
+              ? a === i
+              : true,
+  )
+  const bat = selected.flatMap((a) => a.bat).filter((b) => b.balls > 0)
   const player = bat.find((b) =>
     b.name.split(' ').some((n) => q.split(/[^a-z]+/).includes(n.toLowerCase())),
   )
@@ -358,9 +421,7 @@ export function answer(g: Game, q: string, intent?: string) {
           .map((b) => b.name)
           .join(' and ') +
           ' — ' +
-          best +
-          ' ' +
-          unit +
+          count(best, unit) +
           '.'
       : refusal
   }
@@ -385,7 +446,7 @@ export function answer(g: Game, q: string, intent?: string) {
       return 'Current run rate is ' + rate(i.runs, i.legalBalls).toFixed(2) + '.'
     case 'need':
       return chase && !i.done
-        ? need + ' runs needed from ' + (30 - i.legalBalls) + ' balls.'
+        ? count(need, 'runs') + ' needed from ' + count(30 - i.legalBalls, 'balls') + '.'
         : refusal
     case 'target':
       return first.done ? 'The target is ' + (first.runs + 1) + '.' : refusal
@@ -394,12 +455,17 @@ export function answer(g: Game, q: string, intent?: string) {
         ? 'Required run rate is ' + rate(need, 30 - i.legalBalls).toFixed(2) + '.'
         : refusal
     case 'balls':
-      return (i.done ? 0 : 30 - i.legalBalls) + ' balls remaining in this innings.'
+      return count(i.done ? 0 : 30 - i.legalBalls, 'balls') + ' remaining in this innings.'
     case 'wickets':
-      return i.wickets + ' wickets down in this innings.'
+      return count(i.wickets, 'wickets') + ' down in this innings.'
     case 'player':
       return player
-        ? player.name + ' has ' + player.runs + ' runs off ' + player.balls + ' balls.'
+        ? player.name +
+            ' has ' +
+            count(player.runs, 'runs') +
+            ' off ' +
+            count(player.balls, 'balls') +
+            '.'
         : refusal
     case 'strike':
       return player
@@ -410,7 +476,7 @@ export function answer(g: Game, q: string, intent?: string) {
         : refusal
     case 'fours':
     case 'sixes': {
-      if (player) return player.name + ' has ' + player[intent] + ' ' + intent + '.'
+      if (player) return player.name + ' has ' + count(player[intent], intent) + '.'
 
       if (/most/.test(q))
         return top(
@@ -418,7 +484,16 @@ export function answer(g: Game, q: string, intent?: string) {
           intent,
         )
       if (/\b(hit|by|did|has)\b/.test(q) && !/were hit/.test(q)) return refusal
-      return bat.reduce((n, b) => n + b[intent], 0) + ' ' + intent + ' in the match.'
+      if (!selected.length) return refusal
+      return (
+        count(
+          bat.reduce((n, b) => n + b[intent], 0),
+          intent,
+        ) +
+        (selected.length === g.innings.length
+          ? ' in the match.'
+          : ' for ' + teams[selected[0].team] + '.')
+      )
     }
     case 'previous':
       return i.legalBalls >= 6
@@ -430,7 +505,7 @@ export function answer(g: Game, q: string, intent?: string) {
         'runs',
       )
     case 'partnership':
-      return !i.done ? 'The current partnership is ' + i.partnership + ' runs.' : refusal
+      return !i.done ? 'The current partnership is ' + count(i.partnership, 'runs') + '.' : refusal
     case 'result':
       return g.result || refusal
     default:

@@ -52,3 +52,20 @@ it('accepts subscriptions only for browser push providers over HTTPS', () => {
   expect(valid('http://fcm.googleapis.com/fcm/send/test')).toBe(false)
   expect(valid('https://example.com/')).toBe(false)
 })
+it('keeps explicit questions grounded when the classifier returns the wrong intent', async () => {
+  const { g, balls } = game(['1', '6', 'W', 'Wd', '0', '4', '1', '2'])
+  const ai = { run: async () => ({ response: 'score' }) } as unknown as Ai
+  const query = (q: string) => ask(ai, q, g, balls)
+  expect(await query('How many runs in the last over?')).toBe(
+    'Over 1 of this innings — 13 runs, 1 wicket.',
+  )
+  expect(await query('What happened this over?')).toContain('so far — 2 runs')
+  expect(await query('How many sixes in the previous over?')).toContain('1 six.')
+  expect(await query('Who bowled over 1?')).toContain('Mitchell Starc')
+  expect(await query('How many runs has Rohit scored?')).toContain(
+    'Rohit Sharma has 1 run off 1 ball.',
+  )
+  expect(await query('How many runs did Sachin score?')).toBe(refusal)
+  expect(await query('Who is the top scorer for Australia?')).toBe(refusal)
+  expect(await query('What is the capital of Spain?')).toBe(refusal)
+})
