@@ -10,7 +10,7 @@ export function Standings({ live, replay }: { live: Live; replay: (seq: number) 
   const [error, setError] = useState(false)
   useEffect(() => {
     let active = true
-    if (allTime || user)
+    if (allTime)
       api<{ leaderboard: Rank[] }>(path + '/leaderboard?scope=all')
         .then((r) => {
           if (active) {
@@ -24,7 +24,7 @@ export function Standings({ live, replay }: { live: Live; replay: (seq: number) 
     return () => {
       active = false
     }
-  }, [allTime, ranks, user])
+  }, [allTime, ranks])
   const board = allTime ? lifetime : ranks
   const me = board?.find((r) => r.id === user?.id)
   const results = predictions.filter((p) => p.status === 'settled')

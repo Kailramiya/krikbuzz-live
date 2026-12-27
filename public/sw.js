@@ -1,46 +1,43 @@
-const prefix = 'krikbuzz-',
-  version = prefix + '2'
-self.addEventListener('install', (e) =>
-  e.waitUntil(
+const prefix = 'krikbuzz-'
+const version = prefix + '__REVISION__'
+const shell = ['/', '/mark.svg', '/manifest.webmanifest', ...'__ASSETS__']
+self.addEventListener('install', (event) =>
+  event.waitUntil(
     (async () => {
       const cache = await caches.open(version)
-      const page = await fetch('/', { cache: 'reload' })
-      const urls = Array.from(
-        (await page.clone().text()).matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g),
-        (m) => m[1],
-      )
-      await cache.addAll([...urls, '/mark.svg', '/manifest.webmanifest'])
-      await cache.put('/', page)
+      await cache.addAll(shell.map((url) => new Request(url, { cache: 'reload' })))
       await self.skipWaiting()
     })(),
   ),
 )
-self.addEventListener('activate', (e) =>
-  e.waitUntil(
+self.addEventListener('activate', (event) =>
+  event.waitUntil(
     (async () => {
-      for (const k of await caches.keys())
-        if (k.startsWith(prefix) && k !== version) await caches.delete(k)
+      for (const key of await caches.keys()) {
+        if (key.startsWith(prefix) && key !== version) await caches.delete(key)
+      }
       await self.clients.claim()
     })(),
   ),
 )
-self.addEventListener('fetch', (e) => {
-  const url = new URL(e.request.url)
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url)
   if (
     url.origin !== location.origin ||
-    e.request.method !== 'GET' ||
-    !/^\/(assets\/|mark\.svg|manifest\.webmanifest|$)/.test(url.pathname)
+    event.request.method !== 'GET' ||
+    !shell.includes(url.pathname)
   )
     return
-  e.respondWith(
+  event.respondWith(
     (async () => {
-      const cache = await caches.open(version)
+      // All replay links share one shell. Private API responses never enter Cache Storage.
+      const cached = await caches.match(url.pathname, { cacheName: version }).catch(() => undefined)
+      if (cached && url.pathname !== '/') return cached
       try {
-        const response = await fetch(e.request)
-        if (response.ok) await cache.put(e.request, response.clone())
-        return response
+        const response = await fetch(event.request)
+        return response.status >= 500 && cached ? cached : response
       } catch {
-        return (await cache.match(e.request, { ignoreSearch: true })) || Response.error()
+        return cached || Response.error()
       }
     })(),
   )

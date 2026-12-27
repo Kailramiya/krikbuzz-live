@@ -891,3 +891,119 @@ dialog.player {
     padding-inline: 4px;
   }
 }
+.latest,
+.feed-innings,
+.feed-innings > span,
+.pick-info,
+.pick-info .lock-time {
+  display: flex;
+  align-items: center;
+}
+.feed-innings {
+  padding: 9px 22px;
+  justify-content: space-between;
+  background: #f5f8fd;
+  color: #435675;
+  font-size: 12px;
+  font-weight: 560;
+  border-block: 1px solid var(--line);
+  margin-top: -1px;
+}
+.feed-innings > span {
+  gap: 8px;
+}
+.feed-innings .flag {
+  width: 22px;
+  border-radius: 3px;
+  box-shadow: none;
+}
+.ball-id {
+  display: inline-block;
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 500;
+  margin-left: 8px;
+}
+.latest {
+  display: none;
+}
+.pick-info {
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pick-info .lock-time {
+  font-size: 11px;
+  font-weight: 620;
+  gap: 4px;
+  padding: 4px 8px;
+  background: #eef4ff;
+  border-radius: 6px;
+  color: #1a50b6;
+  white-space: nowrap;
+}
+.pick-info .soon {
+  background: #fff1d4;
+  color: #824406;
+}
+@media (max-width: 800px) {
+  .latest {
+    display: flex;
+    gap: 9px;
+    justify-content: flex-start;
+    width: 100%;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+    padding: 8px 14px 12px;
+    min-height: 49px;
+    color: #344867;
+  }
+  .latest span:first-child {
+    font-weight: 650;
+    color: var(--blue);
+    font-size: 12px;
+  }
+  .latest svg {
+    color: var(--blue);
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .this-over {
+    padding-bottom: 4px;
+  }
+  .feed-innings {
+    padding: 9px 13px;
+  }
+  .feed-innings .flag {
+    width: 21px;
+  }
+  .delivery .ball-id {
+    margin-left: 5px;
+  }
+  .panel.feed {
+    scroll-padding-top: 66px;
+  }
+}
+@media (max-width: 360px) {
+  .latest {
+    padding: 6px 12px 10px;
+  }
+  .pick-info {
+    font-size: 13px;
+  }
+  .pick-info .lock-time {
+    padding: 4px 5px;
+  }
+}
+@media (min-width: 801px) and (max-height: 860px) {
+  aside {
+    position: static;
+  }
+}
+@media (min-width: 801px) and (max-height: 970px) {
+  .messages {
+    height: 220px;
+  }
+}

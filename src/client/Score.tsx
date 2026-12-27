@@ -1,4 +1,4 @@
-import { memo, useState, useEffect, useRef } from 'react'
+import { Fragment, memo, useState, useEffect, useRef } from 'react'
 import {
   Activity,
   ChartNoAxesColumn,
@@ -183,7 +183,7 @@ export function Banner({ game: g, status, last }: { game: Game; status: string; 
       {compact && (
         <div className="compact">
           <div className="wrap">
-            <span className="status">
+            <span className={'status ' + (status === 'Live' ? '' : 'paused')}>
               <i />
               {status}
             </span>
@@ -246,7 +246,10 @@ export function Banner({ game: g, status, last }: { game: Game; status: string; 
             )}
           </div>
         </div>
-        <div className="situation" role="status">
+        <p className="sr-only" role="status" aria-atomic="true">
+          {teams[i.team]} {i.runs} for {i.wickets} after {overs(i.legalBalls)} overs. {g.result}
+        </p>
+        <div className="situation">
           {g.result ||
             (chase
               ? teams[i.team] +
@@ -287,7 +290,23 @@ export function Banner({ game: g, status, last }: { game: Game; status: string; 
   )
 }
 function Chip({ value }: { value?: Outcome }) {
-  return <span className={'chip c' + value}>{value === '0' ? '•' : value}</span>
+  const description =
+    value === '0'
+      ? 'Dot ball'
+      : value === 'Wd'
+        ? 'Wide'
+        : value === 'Nb'
+          ? 'No-ball'
+          : value === 'W'
+            ? 'Wicket'
+            : value
+              ? value + (value === '1' ? ' run' : ' runs')
+              : 'To come'
+  return (
+    <span className={'chip c' + value} aria-label={description} role="img" title={description}>
+      {value === '0' ? '•' : value}
+    </span>
+  )
 }
 function Figures({
   i,
@@ -311,7 +330,7 @@ function Figures({
   )
   const bowl = i.bowl[Math.max(0, i.totals.length - 1)]
   const batters = full
-    ? i.bat.filter((p, k) => p.balls || (!i.done && [i.striker, i.other].includes(k)))
+    ? i.bat.filter((p, k) => p.balls || [i.striker, i.other].includes(k))
     : [i.bat[i.striker], i.bat[i.other]]
   return (
     <div className="figures">
@@ -340,7 +359,8 @@ function Figures({
                     *
                   </span>
                 )}
-                {full && p.out && <small>{p.out}</small>}
+                {(full || i.done) && p.out && <small>{p.out}</small>}
+                {full && i.done && !p.out && <small>not out</small>}
               </th>
               <td>{p.runs}</td>
               <td>{p.balls}</td>
@@ -388,6 +408,8 @@ export function Feed({
   const i = current(game),
     list = balls.filter((b) => b.innings === game.innings.length && b.over === i.totals.length)
   const [filter, setFilter] = useState('All balls')
+  const last = balls.at(-1)
+  const total = i.totals.at(-1) || 0
   const visible = balls
     .filter((b) => filter === 'All balls' || (filter === 'Wickets' ? b.isWicket : b.runs >= 4))
     .reverse()
@@ -404,8 +426,17 @@ export function Feed({
               <Chip key={'future' + j} />
             ))}
           </div>
-          <span>{i.totals.at(-1)} runs</span>
+          <span>
+            {total} {total === 1 ? 'run' : 'runs'}
+          </span>
         </div>
+        {last && (
+          <button className="latest" onClick={() => onReplay(last.seq)} title="Replay latest ball">
+            <span>#{last.seq}</span>
+            <span>{last.commentary}</span>
+            <PlayCircle size={16} />
+          </button>
+        )}
         <Figures i={i} balls={balls} replay={onReplay} />
       </section>
       <section className="panel feed" tabIndex={0} aria-label="Ball by ball">
@@ -430,8 +461,19 @@ export function Feed({
             </label>
           </div>
         </div>
-        {visible.map((b) => (
-          <Delivery key={b.seq} b={b} onReplay={onReplay} />
+        {visible.map((b, k) => (
+          <Fragment key={b.seq}>
+            {visible[k - 1]?.innings !== b.innings && (
+              <div className="feed-innings">
+                <span>
+                  <Flag team={game.innings[b.innings - 1].team} />
+                  {teams[game.innings[b.innings - 1].team]} · Innings {b.innings}
+                </span>
+                <span>Match {b.cycle}</span>
+              </div>
+            )}
+            <Delivery b={b} onReplay={onReplay} />
+          </Fragment>
         ))}
         {!visible.length && <p className="empty">No {filter.toLowerCase()} in this match yet.</p>}
       </section>
@@ -448,6 +490,7 @@ function Delivery({ b, onReplay }: { b: Ball; onReplay: (n: number) => void }) {
       <div>
         <strong>
           {b.bowler.split(' ').at(-1)} to {b.batter.split(' ').at(-1)}
+          <span className="ball-id">#{b.seq}</span>
         </strong>
         <p>{b.commentary}</p>
       </div>

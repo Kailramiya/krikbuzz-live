@@ -25,6 +25,12 @@ try {
   await page.goto(base)
   await page.waitForSelector('.status:not(.paused)')
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
+  const shell = await page.evaluate(async () => {
+    const names = (await caches.keys()).filter((k) => k.startsWith('krikbuzz-'))
+    return (await (await caches.open(names.at(-1))).keys()).map((r) => new URL(r.url).pathname)
+  })
+  assert.ok(shell.includes('/') && shell.filter((p) => p.endsWith('.woff2')).length === 2)
+  assert.ok(shell.every((p) => !p.startsWith('/api/') && p !== '/ws'))
   await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
   for (const width of [1440, 820, 768, 390, 360, 320]) {
     await page.setViewportSize({ width, height: width === 1440 ? 950 : 844 })
@@ -78,7 +84,7 @@ try {
     await click('Create account')
     await page.waitForSelector('.account')
     await click('Predict')
-    await page.locator('.options button').first().click()
+    await page.locator('.options button').first().click({ timeout: 25000 })
     await page.waitForSelector('.picked')
     await click('Leaderboard')
     await page.waitForSelector('.history-row')
@@ -98,6 +104,12 @@ try {
   await context.setOffline(true)
   await page.reload()
   await page.waitForSelector('.offline')
+  assert.ok(
+    await page.evaluate(async () => {
+      await document.fonts.ready
+      return document.fonts.check('16px Inter') && document.fonts.check('700 36px Barlow')
+    }),
+  )
   await click('Scorecard')
   await page.waitForSelector('.bars')
   await page.waitForTimeout(3200)

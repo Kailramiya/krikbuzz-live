@@ -129,6 +129,7 @@ export function Predict({ live, login }: Props) {
     g = snapshot!.game,
     i = current(g),
     n = eligible(g)
+  const remaining = i.done || i.legalBalls === i.totals.length * 6 ? 0 : 6 - (i.legalBalls % 6)
   const poll = snapshot!.poll
   const counts =
     n && poll && poll.over === n.over && poll.cycle === n.cycle && poll.innings === n.innings
@@ -183,17 +184,32 @@ export function Predict({ live, login }: Props) {
       </div>
       {n ? (
         <>
-          <p>
-            How many runs in{' '}
-            <strong>
-              {n.cycle !== g.cycle
-                ? 'the next match, '
-                : n.innings !== g.innings.length
-                  ? 'innings 2, '
-                  : ''}
-              over {n.over}
-            </strong>
-            ?
+          <p className="pick-info">
+            <span>
+              How many runs in{' '}
+              <strong>
+                {n.cycle !== g.cycle
+                  ? 'the next match, '
+                  : n.innings !== g.innings.length
+                    ? 'innings 2, '
+                    : ''}
+                over {n.over}
+              </strong>
+              ?
+            </span>
+            {!selected && status === 'Live' && (
+              <span
+                className={'lock-time ' + (remaining < 2 ? 'soon' : '')}
+                title="Picks close when the next over starts"
+              >
+                <LockKeyhole size={12} />
+                {remaining === 0
+                  ? 'Next ball'
+                  : remaining === 1
+                    ? '1 ball left'
+                    : remaining + ' balls left'}
+              </span>
+            )}
           </p>
           <div className="options">
             {buckets.map((bucket, index) => (
@@ -292,6 +308,7 @@ export function Fans({
   const voice = useRef<Recognition | null>(null),
     box = useRef<HTMLDivElement>(null),
     follow = useRef(true)
+  const lastMessage = useRef(messages.at(-1)?.id)
   const text = ask ? question : chat,
     setText = ask ? setQuestion : setChat
   useEffect(() => {
@@ -303,7 +320,8 @@ export function Fans({
   useEffect(() => {
     const el = box.current
     if (el && follow.current) el.scrollTop = el.scrollHeight
-    else if (!ask) setUnread((n) => n + 1)
+    else if (!ask && lastMessage.current !== messages.at(-1)?.id) setUnread((n) => n + 1)
+    lastMessage.current = messages.at(-1)?.id
   }, [messages.at(-1)?.id, qa, ask, busy])
   function readAnswer(text: string, id: number) {
     window.dispatchEvent(new Event('kb-stop-audio'))

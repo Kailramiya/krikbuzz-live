@@ -4,7 +4,7 @@ import { strict as assert } from 'node:assert'
 import { setTimeout as sleep } from 'node:timers/promises'
 const live = process.argv.includes('--live')
 const base = live ? 'https://krikbuzz-live-app.aman-matchday.workers.dev' : 'http://localhost:8787'
-const context = await chromium.launchPersistentContext('output/push-profile', {
+const context = await chromium.launchPersistentContext('', {
   channel: 'chrome',
   permissions: ['notifications'],
   ignoreDefaultArgs: ['--disable-background-networking'],
