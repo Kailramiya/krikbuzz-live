@@ -4,7 +4,7 @@
 
 A simulated five-over cricket match with live commentary, predictions, chat, a leaderboard and grounded questions. No login is needed to watch, replay deliveries or ask questions. Create a fan account to predict, chat, react or subscribe to wicket notifications.
 
-[Three-minute demo and technical walkthrough](docs/WALKTHROUGH.md) · [Replay a wicket](https://krikbuzz-live-app.aman-matchday.workers.dev/?ball=973)
+[Three-minute demo and technical walkthrough](docs/WALKTHROUGH.md) · [Replay a wicket](https://krikbuzz-live-app.aman-matchday.workers.dev/?ball=1874) · [QA results and remaining risks](docs/AUDIT.md)
 
 - **Match centre** shows the score, free hits, chase equation, batter and bowler stats, filters and opt-in spoken calls. The app caches the scorecard offline and recaps missed deliveries after a disconnect.
 - **Scorecard** shows fall of wickets, extras, runs per over and three innings highlights. Open any player to see matchups and individual deliveries.
@@ -14,7 +14,7 @@ A simulated five-over cricket match with live commentary, predictions, chat, a l
 
 ![Krikbuzz Live on desktop](docs/desktop.png)
 
-[Phone screenshot](docs/mobile.png) · [Scoring chart](docs/insights.png) · [Player matchup](docs/player.png) · [50-client report](docs/benchmark.json) · [150-client report](docs/benchmark-150.json)
+[Phone screenshot](docs/mobile.png) · [Ask on mobile](docs/ask.png) · [Scoring chart](docs/insights.png) · [Player matchup](docs/player.png) · [50-client report](docs/benchmark.json) · [150-client report](docs/benchmark-150.json)
 
 ## Verified deployment
 
@@ -22,12 +22,12 @@ On 27 December 2026, one load generator connected to the public endpoint. A fift
 
 | Clients | Duration | Sequences | Expected copies | Replays | Median | p95 | Max live delay | Largest ball gap |
 |---|---|---|---|---|---|---|---|---|
-| 50 | 60 s | 1076–1100 | 1,250 | 40 | 104 ms | 116 ms | 287 ms | 2502 ms |
-| 150 | 165 s | 963–1029 | 10,050 | 120 | 122.5 ms | 141.5 ms | 669.5 ms | 2501 ms |
+| 50 | 60 s | 1850–1874 | 1,250 | 40 | 102 ms | 125 ms | 162 ms | 2502 ms |
+| 150 | 75 s | 1872–1902 | 4,650 | 120 | 130 ms | 148 ms | 342 ms | 2502 ms |
 
-The harness compares the socket stream with HTTP history. It approximates the server clock with the fastest of five round trips and excludes replay from latency figures. These measurements apply to one test location. The 150-client run used Worker version `028e70e0-36b4-4fd9-a652-479800978469`. The 50-client run used `dbf56396-cb1c-435e-a962-f6bea643d520` after a Q&A and reconnection refinement.
+The harness compares the socket stream with HTTP history. It approximates the server clock with the fastest of five round trips and excludes replay from latency figures. These measurements apply to one test location. Both runs used Worker version `33b1ddce-e4f3-424a-ad46-70c2313cbdc0`. They overlapped for three deliveries.
 
-A production Web Push reached a dedicated Chrome profile through Firebase Cloud Messaging for [wicket 973](https://krikbuzz-live-app.aman-matchday.workers.dev/?ball=973). The test checked that sequence against its stored match. Public Playwright checks covered six screen widths, offline reload, replay and accessibility checks with axe. The local test uses simulated voice input and speech output.
+A production Web Push reached a dedicated Chrome profile through Firebase Cloud Messaging for [wicket 1874](https://krikbuzz-live-app.aman-matchday.workers.dev/?ball=1874). The test checked that sequence against its stored match. Public Playwright checks covered six screen widths, offline reload, replay and accessibility checks with axe. The local test uses simulated voice input and speech output.
 
 ## Run locally
 
@@ -53,6 +53,8 @@ npm run test:contract
 npm run test:settlement
 npm run test:browser
 npm run test:features
+npm run test:resilience
+npm run test:replay
 npm run test:grounding
 npm run test:ask
 npm run test:load -- --clients 50 --duration 60
@@ -60,6 +62,7 @@ npm run test:load -- --clients 50 --duration 60
 
 - The unit suite covers seeded replays, legal balls, strike, extras, wickets, chases, ties, buckets, AI validation, refusals and highlights.
 - The contract test creates a temporary fan account and writes predictions and chat to the chosen environment. Use `node --env-file=.dev.vars tests/contract.mjs` to include the admin path. The settlement test only runs on localhost and advances the match using the admin login.
+- The resilience test runs on localhost and exercises narrow layouts, expired sessions, failed requests and unavailable browser storage. The replay test compares a live socket with a reconnecting one. To trigger a delivery during local replay, unset `BASE_URL` and run `node --env-file=.dev.vars tests/replay.mjs` with local admin credentials configured.
 - The grounding test checks answers against the exact delivery sequence returned by the API. It can run against production without creating an account.
 - The browser test uses installed Chrome through Playwright and axe-core. It checks six viewport widths, keyboard interaction, offline reload and reconnect. It exercises signup, chat and a simulated speech transcript on localhost. Real speech recognition requires microphone permission and a compatible browser.
 - Run the public benchmark with `BASE_URL=https://krikbuzz-live-app.aman-matchday.workers.dev npm run test:load -- --clients 50 --duration 60`. Keep the service deployed throughout the measurement. The public browser check uses the same variable and skips account creation.
@@ -119,7 +122,7 @@ The UI optionally includes `context: {asOf, player}` from the preceding factual 
 
 ## Walkthrough
 
-**How does replay avoid losing the next live ball?** One Durable Object owns the demo and its monotonically increasing sequence across cycles. It commits a delivery and any prediction settlement in one synchronous SQLite transaction before broadcasting. The socket upgrade, ordered SQL replay and final sync event run without an await between them, so the next simulator alarm cannot interleave with replay. New visitors load the current snapshot first. A reconnect sends the last applied sequence. The client ignores duplicate deliveries and reconnects on a gap. HTTP history streams in batches against a fixed upper sequence.
+**How does replay avoid losing the next live ball?** One Durable Object owns the demo and its monotonically increasing sequence across cycles. It commits a delivery and any prediction settlement in one synchronous SQLite transaction before broadcasting. While a socket catches up, the server excludes it from live broadcasts and sends ordered batches of up to 256 deliveries. It yields between batches and reads any new deliveries from the same log. The last batch, `sync_complete` snapshot and switch to live broadcasts happen in one uninterrupted turn. New visitors load the current snapshot first. A reconnect sends the last applied sequence. The client ignores duplicate deliveries and reconnects on a gap. HTTP history streams in batches against a fixed upper sequence.
 
 **How does the game work?** The alarm targets a 2.5-second cadence. Each side gets 30 legal balls. Wides and no-balls add an extra without consuming a legal ball. The simulator models bowled wickets, free hits, strike rotation, all-outs, ties and early chases. A new cycle swaps the team batting first. This is a synthetic match with a simplified dismissal model.
 
@@ -129,4 +132,4 @@ The UI optionally includes `context: {asOf, player}` from the preceding factual 
 
 **What breaks first at 100,000 fans?** The single object's broadcast loop, queued bytes and socket capacity become bottlenecks. Keep a single scorer and a durable delivery log. Partition spectators across gateway instances with a shared event stream and replay cursors. Isolate moderation and chat throughput, aggregate leaderboards and load-test reconnect bursts. The present deployment uses one coordinator. It does not use Redis. Wicket alerts use the browser push service.
 
-**Operational limits.** Check Workers logs and the Cloudflare dashboard for alarm delays, AI failures, SQLite storage, row usage and request quotas. The daily simulator volume is about 34,560 deliveries. History grows continuously. The demo has no automatic deletion, so long-term operation requires archiving history or expanding storage. Very old socket cursors require proportional replay work. In-memory reaction counters and throttle windows reset when the object restarts. Offline mode caches the public shell and last scorecard only. Live actions require connectivity. Speech recognition depends on the device and may use its browser's speech service.
+**Operational limits.** Check Workers logs and the Cloudflare dashboard for alarm delays, AI failures, SQLite storage, row usage and request quotas. The daily simulator volume is about 34,560 deliveries. History grows continuously. Long-term operation requires archiving delivery history or expanding storage. Very old socket cursors require proportional replay work. SQLite persists the chat limit across restarts. Every 240 deliveries, the Worker removes expired sessions and inactive chat windows. Reaction counters and other in-memory throttles reset on restart. Offline mode caches the public shell and last scorecard only. Live actions require connectivity. Speech recognition depends on the device and may use its browser's speech service.

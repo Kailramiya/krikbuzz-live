@@ -15,7 +15,9 @@
 
 **What if a ball lands while a fan reconnects?**
 
-A single Durable Object owns the sequence and score for demo. It inserts each ball and settles predictions in a synchronous SQLite transaction before fan-out. A socket sends the last applied sequence. Inside one uninterrupted turn, the server accepts it, sends each row with a higher sequence in order and emits sync_complete. An alarm cannot interleave another ball in that section. The client checks for gaps and duplicates, accumulates replay in memory and updates its offline copy at sync. Match resets never reset the global sequence.
+A single Durable Object owns the sequence and score for demo. It inserts each ball and settles predictions in a synchronous SQLite transaction before fan-out. The reconnecting browser sends its last applied sequence. The server keeps that socket out of live broadcasts while sending the missing rows in order, up to 256 at a time. A 10 ms pause between batches lets alarms and other fans make progress. Each batch checks the latest sequence, so any delivery that arrived during the pause gets replayed too.
+
+The final batch, `sync_complete` snapshot and switch to live broadcasts happen in one uninterrupted turn. The browser tracks the cursor and recap counts, checks for gaps and duplicates, then adopts the snapshot and updates its offline copy. Match resets never reset the global sequence. The [public replay check](AUDIT.md) exercised a 1,300-delivery backlog.
 
 **How do you stop invented statistics?**
 
@@ -36,6 +38,8 @@ From the project root after installing dependencies, run the following public re
 ```sh
 export BASE_URL=https://krikbuzz-live-app.aman-matchday.workers.dev
 npm run test:grounding
+npm run test:ask
+npm run test:replay
 npm run test:load -- --clients 50 --duration 60
 npm run test:browser
 npm run test:features

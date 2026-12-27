@@ -2,8 +2,8 @@
   "base": "https://krikbuzz-live-app.aman-matchday.workers.dev",
   "clients": 50,
   "seconds": 60,
-  "from": 1076,
-  "to": 1100,
+  "from": 1850,
+  "to": 1874,
   "balls": 25,
   "expected": 1250,
   "live": 1210,
@@ -11,10 +11,10 @@
   "missing": 0,
   "duplicate": 0,
   "closed": 0,
-  "clockOffsetMs": -9,
-  "calibrationRoundTripMs": 182,
-  "p50Ms": 104,
-  "p95Ms": 116,
-  "maxMs": 287,
-  "maxGapMs": 2502
+  "clockOffsetMs": -13,
+  "calibrationRoundTripMs": 196,
+  "p50Ms": 102,
+  "p95Ms": 125,
+  "maxMs": 162,
+  "maxGapMs": 2500
 }
