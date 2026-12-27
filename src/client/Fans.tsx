@@ -1,116 +1,445 @@
-import {useEffect,useRef,useState,type FormEvent} from 'react'
-import {CheckCircle2,LockKeyhole,MessageCircle,Mic,SendHorizontal,Sparkles,Target,X} from 'lucide-react'
-import {buckets,current,eligible,type User,type Bucket,type Prediction} from '../shared/cricket'
-import {api,path,type Live} from './live'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  CheckCircle2,
+  LockKeyhole,
+  MessageCircle,
+  Mic,
+  SendHorizontal,
+  Sparkles,
+  Target,
+  X,
+} from 'lucide-react'
+import {
+  buckets,
+  current,
+  eligible,
+  type User,
+  type Bucket,
+  type Prediction,
+} from '../shared/cricket'
+import { api, path, type Live } from './live'
 
-export function Auth({close,done}:{close:()=>void,done:(user:User)=>void}){
- const dialog=useRef<HTMLDialogElement>(null)
- const [create,setCreate]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
- useEffect(()=>{dialog.current?.showModal()},[])
- async function submit(e:FormEvent<HTMLFormElement>){
- e.preventDefault();setBusy(true);setError('')
- try{
- const data=Object.fromEntries(new FormData(e.currentTarget))
- const res=await api<{user:User,token:string}>('/api/auth/'+(create?'signup':'login'),data)
- sessionStorage.setItem('kb-token',res.token);done(res.user);close()
- }catch(err){setError((err as Error).message)}finally{setBusy(false)}
- }
- return <dialog ref={dialog} onCancel={close} aria-labelledby="auth-title" onClick={e=>{if(e.target===dialog.current)close()}}><form onSubmit={submit}>
- <button type="button" className="close" onClick={close} aria-label="Close"><X/></button>
- <img src="/mark.svg" width="44" alt=""/>
- <h2 id="auth-title">{create?'Create your account':'Sign in to Krikbuzz'}</h2>
- <p>Join the chat and score points with predictions.</p>
- {create&&<label>Your name<input required name="name" autoComplete="name" maxLength={45}/></label>}
- <label>Email<input type="email" required name="email" autoComplete="email"/></label>
- <label>Password<input type="password" required name="password" autoComplete={create?'new-password':'current-password'} minLength={6} placeholder="At least 6 characters"/></label>
- {error&&<p className="error" role="alert">{error}</p>}
- <button className="primary" disabled={busy}>{busy?'Please wait…':create?'Create account':'Sign in'}</button>
- <button className="link" type="button" onClick={()=>{setCreate(!create);setError('')}}>{create?'Already a fan? Sign in':'New here? Create an account'}</button>
- </form></dialog>
+export function Auth({ close, done }: { close: () => void; done: (user: User) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [create, setCreate] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState('')
+  useEffect(() => {
+    dialog.current?.showModal()
+  }, [])
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const data = Object.fromEntries(new FormData(e.currentTarget))
+      const res = await api<{ user: User; token: string }>(
+        '/api/auth/' + (create ? 'signup' : 'login'),
+        data,
+      )
+      sessionStorage.setItem('kb-token', res.token)
+      done(res.user)
+      close()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <dialog
+      ref={dialog}
+      onCancel={close}
+      aria-labelledby="auth-title"
+      onClick={(e) => {
+        if (e.target === dialog.current) close()
+      }}
+    >
+      <form onSubmit={submit}>
+        <button type="button" className="close" onClick={close} aria-label="Close">
+          <X />
+        </button>
+        <img src="/mark.svg" width="44" alt="" />
+        <h2 id="auth-title">{create ? 'Create your account' : 'Sign in to Krikbuzz'}</h2>
+        <p>Join the chat and score points with predictions.</p>
+        {create && (
+          <label>
+            Your name
+            <input required name="name" autoComplete="name" maxLength={45} />
+          </label>
+        )}
+        <label>
+          Email
+          <input type="email" required name="email" autoComplete="email" />
+        </label>
+        <label>
+          Password
+          <input
+            type="password"
+            required
+            name="password"
+            autoComplete={create ? 'new-password' : 'current-password'}
+            minLength={6}
+            placeholder="At least 6 characters"
+          />
+        </label>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <button className="primary" disabled={busy}>
+          {busy ? 'Please wait…' : create ? 'Create account' : 'Sign in'}
+        </button>
+        <button
+          className="link"
+          type="button"
+          onClick={() => {
+            setCreate(!create)
+            setError('')
+          }}
+        >
+          {create ? 'Already a fan? Sign in' : 'New here? Create an account'}
+        </button>
+      </form>
+    </dialog>
+  )
 }
-type Props={live:Live,login:()=>void}
-export function Predict({live,login}:Props){
- const {predictions,snapshot,user,status}=live,g=snapshot!.game,i=current(g),n=eligible(g)
- const selected=predictions.find(p=>n&&p.cycle===n.cycle&&p.innings===n.innings&&p.over===n.over)
- const locked=predictions.find(p=>p.cycle===g.cycle&&p.status==='pending'&&p.over===i.totals.length&&p.innings===g.innings.length)
- const settled=predictions.find(p=>p.status==='settled'&&p.cycle===g.cycle)
- const [busy,setBusy]=useState(false),[error,setError]=useState('')
- useEffect(()=>{setError('')},[n?.over,n?.cycle,n?.innings])
- async function predict(bucket:Bucket){
- if(!user)return login()
- setBusy(true);setError('')
- try{
- const res=await api<{prediction:Prediction}>(path+'/predictions',{...n,bucket})
- live.setPredictions(old=>[res.prediction,...old]);live.refreshPredictions()
- }catch(e){setError((e as Error).message);live.refreshPredictions()}finally{setBusy(false)}
- }
- return <section className="panel predict" id="predict">
- <div className="flex items-center justify-between"><h2><Target/>Predict the next over</h2>{selected&&<CheckCircle2 className="green" size={20}/>}</div>
- {n?<><p>How many runs in <strong>{n.cycle!==g.cycle?'the next match, ':n.innings!==g.innings.length?'innings 2, ':''}over {n.over}</strong>?</p>
- <div className="options">{buckets.map(bucket=><button key={bucket} onClick={()=>predict(bucket)} disabled={busy||!!selected||status!=='Live'} className={selected?.bucket===bucket?'picked':''}>{bucket.replace('-','–')}</button>)}</div></>:<p>Final over in progress. Predictions reopen next match.</p>}
- <div className="points" role="status">{selected?<><LockKeyhole size={14}/>Prediction saved · {selected.bucket} runs</>:locked?<><LockKeyhole size={14}/>Over {locked.over} locked · {locked.bucket} runs</>:<><span><b>+10</b> correct</span><i/><span><b>+3</b> adjacent bucket</span></>}</div>
- {settled&&<div className="earned">Over {settled.over} · {settled.bucket} runs <strong>+{settled.points} pts</strong></div>}
- {error&&<p className="error" role="alert">{error}</p>}
- </section>
+type Props = { live: Live; login: () => void }
+export function Predict({ live, login }: Props) {
+  const { predictions, snapshot, user, status } = live,
+    g = snapshot!.game,
+    i = current(g),
+    n = eligible(g)
+  const selected = predictions.find(
+    (p) => n && p.cycle === n.cycle && p.innings === n.innings && p.over === n.over,
+  )
+  const locked = predictions.find(
+    (p) =>
+      p.cycle === g.cycle &&
+      p.status === 'pending' &&
+      p.over === i.totals.length &&
+      p.innings === g.innings.length,
+  )
+  const settled = predictions.find((p) => p.status === 'settled' && p.cycle === g.cycle)
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState('')
+  useEffect(() => {
+    setError('')
+  }, [n?.over, n?.cycle, n?.innings])
+  async function predict(bucket: Bucket) {
+    if (!user) return login()
+    setBusy(true)
+    setError('')
+    try {
+      const res = await api<{ prediction: Prediction }>(path + '/predictions', { ...n, bucket })
+      live.setPredictions((old) => [res.prediction, ...old])
+      live.refreshPredictions()
+    } catch (e) {
+      setError((e as Error).message)
+      live.refreshPredictions()
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="panel predict" id="predict">
+      <div className="flex items-center justify-between">
+        <h2>
+          <Target />
+          Predict the next over
+        </h2>
+        {selected && <CheckCircle2 className="green" size={20} />}
+      </div>
+      {n ? (
+        <>
+          <p>
+            How many runs in{' '}
+            <strong>
+              {n.cycle !== g.cycle
+                ? 'the next match, '
+                : n.innings !== g.innings.length
+                  ? 'innings 2, '
+                  : ''}
+              over {n.over}
+            </strong>
+            ?
+          </p>
+          <div className="options">
+            {buckets.map((bucket) => (
+              <button
+                key={bucket}
+                onClick={() => predict(bucket)}
+                disabled={busy || !!selected || status !== 'Live'}
+                className={selected?.bucket === bucket ? 'picked' : ''}
+              >
+                {bucket.replace('-', '–')}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : (
+        <p>Final over in progress. Predictions reopen next match.</p>
+      )}
+      <div className="points" role="status">
+        {selected ? (
+          <>
+            <LockKeyhole size={14} />
+            Prediction saved · {selected.bucket} runs
+          </>
+        ) : locked ? (
+          <>
+            <LockKeyhole size={14} />
+            Over {locked.over} locked · {locked.bucket} runs
+          </>
+        ) : (
+          <>
+            <span>
+              <b>+10</b> correct
+            </span>
+            <i />
+            <span>
+              <b>+3</b> adjacent bucket
+            </span>
+          </>
+        )}
+      </div>
+      {settled && (
+        <div className="earned">
+          Over {settled.over} · {settled.bucket} runs <strong>+{settled.points} pts</strong>
+        </div>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  )
 }
-type Recognition={lang:string,start:()=>void,abort:()=>void,onresult:(e:{results:{transcript:string}[][]})=>void,onerror:()=>void,onend:()=>void}
-type VoiceWindow=Window&{SpeechRecognition?:new()=>Recognition,webkitSpeechRecognition?:new()=>Recognition}
-const Speech=(window as VoiceWindow).SpeechRecognition||(window as VoiceWindow).webkitSpeechRecognition
-export function Fans({live,login,ask,switchTab}:Props&{ask:boolean,switchTab:(ask:boolean)=>void}){
- const {messages,user,status}=live
- const [chat,setChat]=useState(''),[question,setQuestion]=useState(''),[error,setError]=useState('')
- const [qa,setQa]=useState<{question:string,answer:string,asOf:number}[]>([])
- const [busy,setBusy]=useState(false),[listening,setListening]=useState(false)
- const [unread,setUnread]=useState(0)
- const voice=useRef<Recognition|null>(null),box=useRef<HTMLDivElement>(null),follow=useRef(true)
- const text=ask?question:chat,setText=ask?setQuestion:setChat
- useEffect(()=>{setError('');follow.current=true;setUnread(0);return ()=>voice.current?.abort()},[ask])
- useEffect(()=>{
- const el=box.current
- if(el&&follow.current)el.scrollTop=el.scrollHeight
- else if(!ask)setUnread(n=>n+1)
- },[messages.at(-1)?.id,qa,ask,busy])
- function mic(){
- if(listening){voice.current?.abort();return}
- if(!Speech)return
- setError('')
- const r=voice.current=new Speech()
- r.lang='en-IN';r.onresult=e=>setQuestion(e.results[0][0].transcript)
- r.onerror=()=>setError('Voice input unavailable. Check microphone access or type your question.')
- r.onend=()=>setListening(false)
- setListening(true)
- try{r.start()}catch{setError('Microphone unavailable. Type your question instead.');setListening(false)}
- }
- async function send(value:string){
- if(!ask&&!user)return login()
- if(!value.trim()||busy)return
- setError('');setBusy(true);follow.current=true
- try{
- if(ask){
- const res=await api<{answer:string,asOf:number}>(path+'/ask',{question:value})
- setQa(old=>[...old.slice(-9),{...res,question:value}]);setQuestion('')
- }else{
- await api(path+'/chat',{text:value});setChat('')
- }
- }catch(e){setError((e as Error).message)}finally{setBusy(false)}
- }
- return <section className="panel fans" id="fans">
- <div className="fan-tabs"><button className={!ask?'chosen':''} onClick={()=>switchTab(false)}><MessageCircle/>Fan chat</button><button className={ask?'chosen':''} onClick={()=>switchTab(true)}><Sparkles/>Ask the match</button></div>
- <div className="messages" ref={box} role="log" aria-label={ask?'Match questions':'Fan chat'} onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<50;if(follow.current)setUnread(0)}}>
- {ask?<>{!qa.length&&<div className="prompts"><Sparkles/><h3>Ask about this match</h3>
- {['Who is the top scorer?','What is the run rate?','How many sixes so far?'].map(q=><button key={q} disabled={busy||status!=='Live'} onClick={()=>send(q)}>{q}</button>)}</div>}
- {qa.map((p,k)=><article key={k} className="qa"><strong>{p.question}</strong><p>{p.answer}</p><small>Through delivery #{p.asOf}</small></article>)}
- {busy&&<p>Checking the scorecard…</p>}</>:messages.length?messages.map(m=><article key={m.id} className="msg">
- <span className={'avatar a'+(m.name.charCodeAt(0)%4)}>{m.name[0]?.toUpperCase()}</span>
- <div><strong>{m.name}</strong><time>{new Date(m.timestamp).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</time><p>{m.text}</p></div>
- </article>):<div className="empty"><div className="bubbles"><MessageCircle/><MessageCircle/></div><h3>Start the conversation</h3><p>Be the first to cheer on your team.</p></div>}
- </div>
- {unread>0&&!ask&&<button className="link" onClick={()=>{box.current!.scrollTop=box.current!.scrollHeight;setUnread(0)}}>{unread} new messages ↓</button>}
- {error&&<div role="alert" className="error">{error}</div>}
- <form className="composer" onSubmit={e=>{e.preventDefault();void send(text)}}>
- <input value={text} maxLength={300} disabled={busy||status!=='Live'} onChange={e=>setText(e.target.value)} aria-label={ask?'Match question':'Chat message'} placeholder={listening?'Listening…':busy?'Sending…':ask?'Ask a question…':!user?'Sign in to chat…':'Write a message…'} />
- {ask&&Speech&&<button type="button" aria-label="Voice question" aria-pressed={listening} className={listening?'listening':''} onClick={mic}><Mic size={19}/></button>}
- <button aria-label={ask?'Ask question':'Send message'} className="primary" disabled={busy||status!=='Live'||((ask||!!user)&&!text.trim())}><SendHorizontal size={18}/></button>
- </form>
- </section>
+type Recognition = {
+  lang: string
+  start: () => void
+  abort: () => void
+  onresult: (e: { results: { transcript: string }[][] }) => void
+  onerror: () => void
+  onend: () => void
+}
+type VoiceWindow = Window & {
+  SpeechRecognition?: new () => Recognition
+  webkitSpeechRecognition?: new () => Recognition
+}
+const Speech =
+  (window as VoiceWindow).SpeechRecognition || (window as VoiceWindow).webkitSpeechRecognition
+export function Fans({
+  live,
+  login,
+  ask,
+  switchTab,
+}: Props & { ask: boolean; switchTab: (ask: boolean) => void }) {
+  const { messages, user, status } = live
+  const [chat, setChat] = useState(''),
+    [question, setQuestion] = useState(''),
+    [error, setError] = useState('')
+  const [qa, setQa] = useState<{ question: string; answer: string; asOf: number }[]>([])
+  const [busy, setBusy] = useState(false),
+    [listening, setListening] = useState(false)
+  const [unread, setUnread] = useState(0)
+  const voice = useRef<Recognition | null>(null),
+    box = useRef<HTMLDivElement>(null),
+    follow = useRef(true)
+  const text = ask ? question : chat,
+    setText = ask ? setQuestion : setChat
+  useEffect(() => {
+    setError('')
+    follow.current = true
+    setUnread(0)
+    return () => voice.current?.abort()
+  }, [ask])
+  useEffect(() => {
+    const el = box.current
+    if (el && follow.current) el.scrollTop = el.scrollHeight
+    else if (!ask) setUnread((n) => n + 1)
+  }, [messages.at(-1)?.id, qa, ask, busy])
+  function mic() {
+    if (listening) {
+      voice.current?.abort()
+      return
+    }
+    if (!Speech) return
+    setError('')
+    const r = (voice.current = new Speech())
+    r.lang = 'en-IN'
+    r.onresult = (e) => setQuestion(e.results[0][0].transcript)
+    r.onerror = () =>
+      setError('Voice input unavailable. Check microphone access or type your question.')
+    r.onend = () => setListening(false)
+    setListening(true)
+    try {
+      r.start()
+    } catch {
+      setError('Microphone unavailable. Type your question instead.')
+      setListening(false)
+    }
+  }
+  async function send(value: string) {
+    if (!ask && !user) return login()
+    if (!value.trim() || busy) return
+    setError('')
+    setBusy(true)
+    follow.current = true
+    try {
+      if (ask) {
+        const res = await api<{ answer: string; asOf: number }>(path + '/ask', { question: value })
+        setQa((old) => [...old.slice(-9), { ...res, question: value }])
+        setQuestion('')
+      } else {
+        await api(path + '/chat', { text: value })
+        setChat('')
+      }
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="panel fans" id="fans">
+      <div className="fan-tabs">
+        <button className={!ask ? 'chosen' : ''} onClick={() => switchTab(false)}>
+          <MessageCircle />
+          Fan chat
+        </button>
+        <button className={ask ? 'chosen' : ''} onClick={() => switchTab(true)}>
+          <Sparkles />
+          Ask the match
+        </button>
+      </div>
+      <div
+        className="messages"
+        tabIndex={0}
+        ref={box}
+        role="log"
+        aria-label={ask ? 'Match questions' : 'Fan chat'}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 50
+          if (follow.current) setUnread(0)
+        }}
+      >
+        {ask ? (
+          <>
+            {!qa.length && (
+              <div className="prompts">
+                <Sparkles />
+                <h3>Ask about this match</h3>
+                {['Who is the top scorer?', 'What is the run rate?', 'How many sixes so far?'].map(
+                  (q) => (
+                    <button key={q} disabled={busy || status !== 'Live'} onClick={() => send(q)}>
+                      {q}
+                    </button>
+                  ),
+                )}
+              </div>
+            )}
+            {qa.map((p, k) => (
+              <article key={k} className="qa">
+                <strong>{p.question}</strong>
+                <p>{p.answer}</p>
+                <small>Through delivery #{p.asOf}</small>
+              </article>
+            ))}
+            {busy && <p>Checking the scorecard…</p>}
+          </>
+        ) : messages.length ? (
+          messages.map((m) => (
+            <article key={m.id} className="msg">
+              <span className={'avatar a' + (m.name.charCodeAt(0) % 4)}>
+                {m.name[0]?.toUpperCase()}
+              </span>
+              <div>
+                <strong>{m.name}</strong>
+                <time>
+                  {new Date(m.timestamp).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </time>
+                <p>{m.text}</p>
+              </div>
+            </article>
+          ))
+        ) : (
+          <div className="empty">
+            <div className="bubbles">
+              <MessageCircle />
+              <MessageCircle />
+            </div>
+            <h3>Start the conversation</h3>
+            <p>Be the first to cheer on your team.</p>
+          </div>
+        )}
+      </div>
+      {unread > 0 && !ask && (
+        <button
+          className="link"
+          onClick={() => {
+            box.current!.scrollTop = box.current!.scrollHeight
+            setUnread(0)
+          }}
+        >
+          {unread} new messages ↓
+        </button>
+      )}
+      {error && (
+        <div role="alert" className="error">
+          {error}
+        </div>
+      )}
+      <form
+        className="composer"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void send(text)
+        }}
+      >
+        <input
+          value={text}
+          maxLength={300}
+          disabled={busy || status !== 'Live'}
+          onChange={(e) => setText(e.target.value)}
+          aria-label={ask ? 'Match question' : 'Chat message'}
+          placeholder={
+            listening
+              ? 'Listening…'
+              : busy
+                ? 'Sending…'
+                : ask
+                  ? 'Ask a question…'
+                  : !user
+                    ? 'Sign in to chat…'
+                    : 'Write a message…'
+          }
+        />
+        {ask && Speech && (
+          <button
+            type="button"
+            aria-label="Voice question"
+            aria-pressed={listening}
+            className={listening ? 'listening' : ''}
+            onClick={mic}
+          >
+            <Mic size={19} />
+          </button>
+        )}
+        <button
+          aria-label={ask ? 'Ask question' : 'Send message'}
+          className="primary"
+          disabled={busy || status !== 'Live' || ((ask || !!user) && !text.trim())}
+        >
+          <SendHorizontal size={18} />
+        </button>
+      </form>
+    </section>
+  )
 }
