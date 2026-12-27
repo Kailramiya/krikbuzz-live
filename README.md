@@ -6,6 +6,60 @@ A simulated five-over cricket match with live commentary, predictions, chat, a l
 
 [Three-minute demo and technical walkthrough](docs/WALKTHROUGH.md) · [Replay a wicket](https://krikbuzz-live-app.aman-matchday.workers.dev/?ball=1874) · [QA results and remaining risks](docs/AUDIT.md)
 
+## Reviewer quick start
+
+[Architecture and data model](ARCHITECTURE.md) · [Setup](#run-locally) · [Environment template](.env.example) · [Test logins](#test-logins) · [Feature status](#feature-status) · [AI usage log](#ai-usage-log) · [HTTP and WebSocket contract](#http-and-socket-contract)
+
+1. [Open the demo](https://krikbuzz-live-app.aman-matchday.workers.dev/) in a private window. The simulator runs on the server. Watch the delivery number advance every 2.5 seconds.
+2. Open **Ask** and enter “What happened on ball 1165?” Follow the replay link to compare the answer with the recorded score. This example uses the public archive. On a fresh local database, use a delivery number already shown in the feed.
+3. Create a fan, predict the next over and check the leaderboard after settlement. Take the browser offline for eight seconds and reconnect to see the catch-up recap.
+
+## Test logins
+
+| Role | How to try it | What to check |
+|---|---|---|
+| Guest | Open the public link. No account required. | Live scores, Ask, replay, charts, leaderboard and offline scorecard |
+| Fan | Select **Sign in → New here? Create an account**. Use a unique address such as `fan-<unique-id>@example.com`, a name and a new test password of at least six characters. Sign back in with those same details. There is no email verification step. | Chat, predictions, reactions and push subscription. Each reviewer has a separate prediction slot. |
+| Admin on localhost | Copy `.env.example` to `.dev.vars`, fill in a new local `ADMIN_PASSWORD` and start the server. Sign in as `admin@example.test` with that password. For an automated check run `node --env-file=.dev.vars tests/contract.mjs`. | The admin can advance the simulator. A guest gets 401 and a fan gets 403. |
+
+The hosted admin login stays private. The contract test generates a fresh fan automatically. Use the local server for tests that create accounts or advance the match.
+
+## Feature status
+
+| Requirement | Status on the hosted demo | Evidence or limitation |
+|---|---|---|
+| M1 · Auth and roles | Implemented | Bearer sessions, fan signup, server-side admin check |
+| M2 · Live scoring | Implemented | Continuous five-over simulation, sequenced SQLite history, legal ball count and run rate |
+| M3 · Realtime | Implemented and measured | [50 clients](docs/benchmark.json), [150 clients](docs/benchmark-150.json), ordered replay and gap recovery |
+| M4 · Predictions | Implemented | One entry per fan and over, first-delivery lock, 10/3/0 scoring and live rankings |
+| M5 · Fan chat | Implemented | Live fan-out, five attempts per ten seconds, moderation, HTTP 422 for abuse |
+| M6 · Commentary and Ask | Implemented with fallbacks | AI phrase reuse, asynchronous refinements and answers computed from the archive |
+| M7 · Mobile experience | Implemented and browser tested | Responsive, keyboard and axe checks. [Test scope](docs/AUDIT.md) |
+| G1 · Redis and two gateways | Not implemented | One Durable Object coordinates the match. [Scaling plan](ARCHITECTURE.md#scaling-and-operations) |
+| G2 · Innings summary | Implemented | Three computed highlights with AI ordering |
+| Bonus · Push, offline PWA and voice | Implemented | [Verified wicket](https://krikbuzz-live-app.aman-matchday.workers.dev/?ball=1874), offline scorecard after first visit, voice on supported browsers. Permissions apply. |
+
+## AI usage log
+
+Development on 27 December 2026 used OpenAI Codex extensively. The following records the scope of that assistance and the checks performed.
+
+| Development task | Assistance and checks |
+|---|---|
+| Planning and implementation | Codex helped design the stack and wrote substantial portions of the React UI, TypeScript cricket engine, Worker routes, SQLite storage, WebSocket replay, AI integration and PWA. |
+| Feedback and debugging | The project owner supplied the brief, hosting constraints, visual direction and examples of incorrect chat answers. Codex used those cases to revise delivery lookup, follow-up questions and score calculations. |
+| Validation and delivery | Codex wrote and ran automated tests, reviewed screenshots, deployed the Worker, measured fan-out and prepared documentation. See the [verification report](docs/AUDIT.md) and [walkthrough](docs/WALKTHROUGH.md). |
+
+At runtime, the deployed Worker calls Cloudflare Workers AI with `@cf/ibm-granite/granite-4.0-h-micro`. The [prompts and validation code](src/server/ai.ts) cover four tasks.
+
+| Task | Model input and output | Guardrail or fallback |
+|---|---|---|
+| Commentary | Delivery facts and a restricted vocabulary produce phrases. | The server validates phrases and fills in names and numbers. Cached variants and factual templates keep each ball moving. A fresh inference per delivery is not guaranteed. |
+| Ask | For general questions, classify a question into a supported intent. Explicit deliveries and many cricket phrases resolve directly. | TypeScript computes statistics from one snapshot. Unsupported requests get a refusal. |
+| Moderation | A normalized local filter catches obvious abuse. Production sends remaining chat text for an ALLOW or BLOCK decision. | A blocked post returns 422. An invalid or unavailable model verdict returns 503 without publishing. Local development uses the filter alone. |
+| Summary | Rank three computed innings highlights. | Only a complete ordering of the three known keys is accepted. Otherwise the original order is used. |
+
+## Match centre tour
+
 - **Match centre** shows the score, free hits, chase equation, batter and bowler stats, filters and opt-in spoken calls. The app caches the scorecard offline and recaps missed deliveries after a disconnect.
 - **Scorecard** shows fall of wickets, extras, runs per over and three innings highlights. Open any player to see matchups and individual deliveries.
 - **Insights** compares both innings on a scoring chart. Scrub, play or share a delivery, including earlier matches. The projected total or chase probabilities use 2,000 independent finishes sampled from the simulator's outcome distribution. They never influence the next live ball.
@@ -35,11 +89,12 @@ Use Node.js 24 and npm. The default development environment stores SQLite data u
 
 ```sh
 npm ci
-cp .dev.vars.example .dev.vars
+cp .env.example .dev.vars
+# Optionally set ADMIN_PASSWORD in .dev.vars before starting for admin tests
 npm run dev
 ```
 
-Open http://localhost:8787. For frontend hot reload, also run `npx vite` and use its URL. To test admin features, set `ADMIN_EMAIL` and a strong random `ADMIN_PASSWORD` in the private `.dev.vars` before starting. The first admin login provisions the account. Public signup always creates fans. The admin password is hashed on first use, so changing an environment variable alone won't rotate an existing admin password.
+Open http://localhost:8787. The [.env.example](.env.example) template lists the settings. Wrangler reads the private copy named `.dev.vars`. Leave admin fields empty for guest and fan use. For frontend hot reload, also run `npx vite` and use its URL. To test admin features, set `ADMIN_EMAIL` and a strong random `ADMIN_PASSWORD` in the private `.dev.vars` before starting. The first admin login provisions the account. Public signup always creates fans. The admin password is hashed on first use, so changing an environment variable alone won't rotate an existing admin password.
 
 ## Test
 
@@ -50,6 +105,7 @@ npm run build
 
 # With the local server running
 npm run test:contract
+# Requires ADMIN_EMAIL and ADMIN_PASSWORD in .dev.vars
 npm run test:settlement
 npm run test:browser
 npm run test:features
