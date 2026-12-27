@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  CheckCircle2,
+  CheckCircle2,Flame,HandHeart,ThumbsUp,
   LockKeyhole,
   MessageCircle,
   Mic,
@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import {
-  buckets,
+  buckets,reactionNames,type Reaction,
   current,
   eligible,
   type User,
@@ -111,6 +111,9 @@ export function Predict({ live, login }: Props) {
     g = snapshot!.game,
     i = current(g),
     n = eligible(g)
+  const poll=snapshot!.poll
+  const counts=n&&poll&&poll.over===n.over&&poll.cycle===n.cycle&&poll.innings===n.innings?poll.counts:[0,0,0]
+  const votes=counts.reduce((a,b)=>a+b,0)
   const selected = predictions.find(
     (p) => n && p.cycle === n.cycle && p.innings === n.innings && p.over === n.over,
   )
@@ -166,7 +169,7 @@ export function Predict({ live, login }: Props) {
             ?
           </p>
           <div className="options">
-            {buckets.map((bucket) => (
+            {buckets.map((bucket,index) => (
               <button
                 key={bucket}
                 onClick={() => predict(bucket)}
@@ -174,9 +177,11 @@ export function Predict({ live, login }: Props) {
                 className={selected?.bucket === bucket ? 'picked' : ''}
               >
                 {bucket.replace('-', '–')}
+                {votes>0&&<small>{Math.round(counts[index]*100/votes)}%</small>}
               </button>
             ))}
           </div>
+          {votes>0&&<div className="consensus">{votes} fan {votes===1?'pick':'picks'} · Live split</div>}
         </>
       ) : (
         <p>Final over in progress. Predictions reopen next match.</p>
@@ -206,7 +211,7 @@ export function Predict({ live, login }: Props) {
       </div>
       {settled && (
         <div className="earned">
-          Over {settled.over} · {settled.bucket} runs <strong>+{settled.points} pts</strong>
+          <span>Over {settled.over} · Picked {settled.bucket}{settled.actual!=null?' · Scored '+settled.actual:''}</span><strong>+{settled.points} pts</strong>
         </div>
       )}
       {error && (
@@ -281,6 +286,12 @@ export function Fans({
       setError('Microphone unavailable. Type your question instead.')
       setListening(false)
     }
+  }
+  async function react(reaction:Reaction){
+    if(!user)return login()
+    setError('')
+    try{await api(path+'/reactions',{reaction,cycle:live.snapshot!.game.cycle})}
+    catch(e){setError((e as Error).message)}
   }
   async function send(value: string) {
     if (!ask && !user) return login()
@@ -380,6 +391,13 @@ export function Fans({
           </div>
         )}
       </div>
+      {!ask&&<div className="reactions" aria-label="Match reactions" role="group">
+         {reactionNames.map((r,j)=>{
+           const Icon=[HandHeart,Flame,ThumbsUp][j]
+           const n=live.snapshot!.cheers?.[r]||0
+           return <button key={r} disabled={status!=='Live'} onClick={()=>react(r)}><Icon size={17}/>{r}<strong key={n}>{n}</strong></button>
+         })}
+      </div>}
       {unread > 0 && !ask && (
         <button
           className="link"

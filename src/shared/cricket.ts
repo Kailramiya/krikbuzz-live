@@ -179,6 +179,8 @@ export type Prediction = {
   innings: number
   over: number
   bucket: Bucket
+  actual?:number|null
+  endSeq?:number|null
   status: string
   points: number
 }
@@ -190,3 +192,7 @@ export type Summary = {
   highlights: string[]
   ai: boolean
 }
+export type Poll={cycle:number;innings:number;over:number;counts:number[]}
+export const reactionNames=['Cheer','Fire','Clap'] as const
+export type Reaction=typeof reactionNames[number]
+export type Cheers=Record<Reaction,number>

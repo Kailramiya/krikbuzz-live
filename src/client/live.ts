@@ -8,7 +8,7 @@ import {
   type Rank,
   type Prediction,
   type Chat,
-  type Summary,
+  type Summary,type Poll,type Cheers,
 } from '../shared/cricket'
 export const path = '/api/matches/demo'
 export function getToken() {
@@ -32,7 +32,7 @@ export async function api<T>(endpoint: string, data?: object): Promise<T> {
     )
   return body as T
 }
-export type Snapshot = { game: Game; balls: Ball[]; ai: boolean; summary?: Summary }
+export type Snapshot = { game: Game; balls: Ball[]; ai: boolean; summary?: Summary; poll?:Poll|null;cheers?:Cheers }
 function cached(): Snapshot | null {
   try {
     return JSON.parse(localStorage.getItem('kb-score-v1') || 'null')
@@ -51,9 +51,10 @@ export function useLive() {
   const [result, setResult] = useState(''),
     [error, setError] = useState('')
   function refreshPredictions() {
-    if (getToken())
+    const token=getToken()
+    if (token)
       api<{ predictions: Prediction[] }>(path + '/predictions/me')
-        .then((r) => setPredictions(r.predictions))
+        .then((r) => {if(token===getToken())setPredictions(r.predictions)})
         .catch(() => {})
   }
   useEffect(() => {
@@ -111,20 +112,22 @@ export function useLive() {
         const newCycle = m.cycle !== snap.game.cycle
         const game = structuredClone(snap.game)
         deliver(game, m.outcome, m.timestamp)
-        store({ ...snap, game, balls: [...snap.balls.filter((b) => b.cycle === m.cycle), m] })
+        store({ ...snap, game, cheers:newCycle?undefined:snap.cheers, balls: [...snap.balls.filter((b) => b.cycle === m.cycle), m] })
         if (newCycle) {
           setRanks([])
           refreshPredictions()
         }
       } else if (m.type === 'sync_complete') {
-        store({ ...snap, game: m.game, ai: m.ai, summary: m.summary })
+        store({ ...snap, game: m.game, ai: m.ai, summary: m.summary,poll:m.poll,cheers:m.cheers })
         if(backlog.length){setMissed(recap(backlog));backlog.length=0}
         seenLive=true;syncing=false
         retry = 0
         setStatus('Live')
         setError('')
         hydrate()
-      } else if (m.type === 'chat')
+      } else if(m.type==='poll')store({...snap,poll:m.poll})
+      else if(m.type==='reaction'&&m.cycle===snap.game.cycle)store({...snap,cheers:m.cheers})
+      else if (m.type === 'chat')
         setMessages((old) => (old.some((a) => a.id === m.id) ? old : [...old.slice(-59), m]))
       else if (m.type === 'leaderboard') setRanks(m.leaderboard)
       else if (m.type === 'prediction_result') refreshPredictions()

@@ -440,7 +440,7 @@ export function Scorecard({ game, summary }: Snapshot) {
     </>
   )
 }
-export function Leaderboard({ ranks, user }: { ranks: Rank[]; user: User | null }) {
+export function Leaderboard({ ranks, user,allTime }: { ranks: Rank[]; user: User | null;allTime:boolean }) {
   return (
     <section className="panel board">
       <div className="panel-title">
@@ -448,7 +448,7 @@ export function Leaderboard({ ranks, user }: { ranks: Rank[]; user: User | null 
           <Trophy />
           Leaderboard
         </h2>
-        <span>Current match</span>
+        <span>{allTime?'All matches':'Current match'}</span>
       </div>
       {ranks.length ? (
         <table>

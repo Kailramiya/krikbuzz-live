@@ -13,7 +13,8 @@ import {
 } from 'lucide-react'
 import {Alerts} from './Alerts'
 import { Auth, Fans, Predict } from './Fans'
-import { Banner, Feed, Leaderboard, Scorecard } from './Score'
+import {Standings} from './Standings'
+import { Banner, Feed, Scorecard } from './Score'
 import { api, useLive } from './live'
 import {Insights} from './Insights'
 import './style.css'
@@ -127,7 +128,7 @@ function App() {
                 ) : tab===2 ? (
                   <Insights snapshot={snapshot} moment={moment} goLive={()=>select(2)} />
                 ) : (
-                  <Leaderboard ranks={live.ranks} user={user} />
+                  <Standings live={live} replay={seq=>select(2,seq)}/>
                 )}
               </div>
               <aside className="stack">

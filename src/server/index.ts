@@ -11,6 +11,7 @@ import {
   eligible,
   reward,
   buckets,
+  reactionNames,
   roll,
   type Game,
   type Ball,
@@ -46,6 +47,7 @@ export class Match extends DurableObject<Env> {
   private start = 1
   private lastTime = 0
   private random = roll(crypto.getRandomValues(new Uint32Array(1))[0] || 1)
+  private cheers = {Cheer:0,Fire:0,Clap:0}
   private windows = new Map<string, number[]>()
   private library = new Map<Outcome, string[]>()
   private pushKeys = readKeys(this.env.VAPID_KEYS)
@@ -59,6 +61,7 @@ export class Match extends DurableObject<Env> {
     db.exec(
       "CREATE TABLE IF NOT EXISTS predictions(user_id TEXT,cycle INTEGER,innings INTEGER, over INTEGER,bucket TEXT,points INTEGER DEFAULT 0,status TEXT DEFAULT 'pending',PRIMARY KEY(user_id,cycle,innings,over))",
     )
+    db.exec('CREATE TABLE IF NOT EXISTS over_results(cycle INTEGER, innings INTEGER,over INTEGER,total INTEGER,seq INTEGER, PRIMARY KEY(cycle,innings,over)) WITHOUT ROWID')
     db.exec('CREATE INDEX IF NOT EXISTS by_over ON predictions(cycle,innings,over,status)')
     db.exec(
       'CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY, user_id TEXT,text TEXT,timestamp INTEGER)',
@@ -85,11 +88,20 @@ export class Match extends DurableObject<Env> {
       .toArray()
       .map((row) => JSON.parse(row.data) as Ball)
   }
-  private leaderboard() {
+  private poll(){
+    const n=eligible(this.game)
+    if(!n)return null
+    const counts=[0,0,0]
+    for (const r of this.db.exec<{bucket:Bucket,n:number}>('SELECT bucket,count(*) n FROM predictions WHERE cycle=? AND innings=? AND over=? GROUP BY bucket',n.cycle,n.innings,n.over)){
+      counts[buckets.indexOf(r.bucket)]=r.n
+    }
+    return {...n,counts}
+  }
+  private leaderboard(all=false) {
     return this.db
       .exec(
-        `SELECT u.id,u.name,sum(p.points) points,count(*) total,sum(p.points=10) correct FROM predictions p JOIN users u ON u.id=p.user_id WHERE cycle=? AND status='settled' GROUP BY user_id ORDER BY points DESC,correct DESC,min(p.rowid)`,
-        this.game.cycle,
+        `SELECT u.id,u.name,sum(p.points) points,count(*) total,sum(p.points=10) correct FROM predictions p JOIN users u ON u.id=p.user_id WHERE ${all?'':'cycle=? AND '}status='settled' GROUP BY user_id ORDER BY points DESC,correct DESC,min(p.rowid)`,
+        ...(all?[]:[this.game.cycle]),
       )
       .toArray()
   }
@@ -131,6 +143,7 @@ export class Match extends DurableObject<Env> {
       innings: this.game.innings.length,
       over: current(this.game).totals.length,
       nextPrediction: eligible(this.game),
+      poll:this.poll(),cheers:this.cheers,
       game: this.game,
       serverTime: Date.now(),
       ai: !!this.env.AI,
@@ -190,6 +203,7 @@ export class Match extends DurableObject<Env> {
       this.db.exec('INSERT INTO balls VALUES(?,?,?)', b.seq, start, JSON.stringify(b))
       if (b.overEnd) {
         const total = i.totals[b.over - 1]
+        this.db.exec('INSERT INTO over_results VALUES(?,?,?,?,?)',b.cycle,b.innings,b.over,total,b.seq)
         for (const bucket of buckets) {
           this.db.exec(
             "UPDATE predictions SET points=?,status='settled' WHERE cycle=? AND innings=? AND over=? AND bucket=? AND status='pending'",
@@ -212,8 +226,12 @@ export class Match extends DurableObject<Env> {
     this.game = g
     this.start = start
     this.lastTime = b.timestamp
-    if (start === b.seq) this.broadcast({ type: 'match_start', cycle: b.cycle })
+    if (start === b.seq) {
+      this.cheers={Cheer:0,Fire:0,Clap:0}
+      this.broadcast({ type: 'match_start', cycle: b.cycle })
+    }
     this.broadcast(b)
+    if(b.ball===1||b.inningsEnd)this.broadcast({type:'poll',poll:this.poll()})
     if(start===b.seq)this.db.exec('DELETE FROM alerts WHERE cycle<?',b.cycle)
     if(b.isWicket)this.ctx.waitUntil(this.notifyWickets(b,i.team))
     if (b.overEnd) {
@@ -391,16 +409,15 @@ export class Match extends DurableObject<Env> {
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
       })
     })
-    app.get(path + '/leaderboard', (c) => c.json({ leaderboard: this.leaderboard() }))
+    app.get(path + '/leaderboard', (c) => c.json({ leaderboard: this.leaderboard(c.req.query('scope')==='all') }))
     app.get(path + '/predictions/me', async (c) => {
       const user = await this.accounts.session(c.req.raw)
       if (!user) return fail('Sign in to continue', 401)
       return c.json({
         predictions: this.db
           .exec(
-            'SELECT cycle,innings,over,bucket,status,points FROM predictions WHERE user_id=? AND cycle>=? ORDER BY rowid DESC',
+            'SELECT p.cycle,p.innings,p.over,bucket,status,points,r.total actual,r.seq endSeq FROM predictions p LEFT JOIN over_results r USING(cycle,innings,over) WHERE user_id=? ORDER BY p.cycle DESC,p.innings DESC,p.over DESC LIMIT 30',
             user.id,
-            this.game.cycle,
           )
           .toArray(),
       })
@@ -427,6 +444,7 @@ export class Match extends DurableObject<Env> {
         over,
         bucket,
       )
+      if(result.rowsWritten)this.broadcast({type:'poll',poll:this.poll()})
       return result.rowsWritten
         ? c.json({ prediction: { ...next, bucket, points: 0, status: 'pending' } }, 201)
         : fail('Prediction already submitted', 409)
@@ -447,6 +465,18 @@ export class Match extends DurableObject<Env> {
           .reverse(),
       }),
     )
+    app.post(path+'/reactions', async c=>{
+      const user=await this.accounts.session(c.req.raw)
+      if(!user)return fail('Sign in to react',401)
+      const limited=this.limit('react:'+user.id,5,10000)
+      if(limited)return limited
+      const data=z.object({reaction:z.enum(reactionNames),cycle:z.number().int()}).safeParse(await body(c.req.raw))
+      if(!data.success)return fail('Unknown reaction')
+      if(data.data.cycle!==this.game.cycle)return fail('That match has ended.',409)
+      this.cheers[data.data.reaction]++
+      this.broadcast({type:'reaction',cycle:this.game.cycle,reaction:data.data.reaction,cheers:this.cheers})
+      return c.json({cheers:this.cheers})
+    })
     app.post(path + '/chat', async (c) => {
       const user = await this.accounts.session(c.req.raw)
       if (!user) return fail('Sign in to chat', 401)
