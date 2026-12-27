@@ -137,6 +137,7 @@ function App() {
                   live={live}
                   login={login}
                   ask={ask}
+                  replay={seq=>select(2,seq)}
                   switchTab={(v) => {
                     setAsk(v)
                     setSide(v ? 'ask' : 'fans')

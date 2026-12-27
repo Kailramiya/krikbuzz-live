@@ -1,4 +1,4 @@
-import { current, rate, overs, type Game, type Ball, type Outcome } from '../shared/cricket'
+import {teams, current, rate, overs, type Game, type Ball, type Outcome } from '../shared/cricket'
 
 const model = '@cf/ibm-granite/granite-4.0-h-micro'
 export async function generate(ai: Ai | undefined, system: string, input: string, limit = 40) {
@@ -209,14 +209,59 @@ const intents = {
 }
 export const refusal = 'I can only answer questions supported by this match’s recorded data.'
 const cache = new Map<string, string>()
-export async function ask(ai: Ai | undefined, q: string, g: Game) {
+function eventAnswer(g:Game,balls:Ball[],q:string):string|undefined {
+ const now=current(g)
+ const inPlay=balls.filter(b=>b.innings===g.innings.length)
+ if(/last wicket|who (?:was |got )?(?:out|dismissed)|latest wicket|पिछला विकेट|aakhri wicket/i.test(q)){
+   const b=balls.findLast(x=>x.isWicket)
+   if(!b)return 'No wickets have fallen in this match.'
+   return b.bowler+' bowled '+b.batter+' for '+b.batterRuns+' in innings '+b.innings+' at '+b.score.runs+'/'+b.score.wickets+'.'
+ }
+ if(/last (?:ball|delivery)|पिछली गेंद|pichli ball/i.test(q))return balls.at(-1)?.commentary||refusal
+ if(/who (?:is|are)(?: currently)? (?:on strike|batting)|kaun batting|कौन बल्लेबाज़/i.test(q)){
+   if(now.done)return refusal
+   return now.bat[now.striker].name+' is on strike. '+now.bat[now.other].name+' is at the other end.'
+ }
+ const overMatch=q.match(/(?:\bover\s+(\d+)|(\d+)(?:st|nd|rd|th)\s+over\b)/i)
+ if(overMatch&&/run|score|happened|how many|what was/i.test(q)){
+  if(/career|yesterday|last match|first innings|innings [12]|india|australia|wicket|four|six/i.test(q))return refusal
+  const n=Number(overMatch[1]||overMatch[2])
+  if(!n||n>now.totals.length)return refusal
+  const over=inPlay.filter(b=>b.over===n)
+  const wickets=over.filter(b=>b.isWicket).length
+  return 'Over '+n+' of this innings'+(over.at(-1)?.overEnd?'':' so far')+' — '+now.totals[n-1]+' runs, '+wickets+' wicket'+(wickets===1?'':'s')+'.'
+ }
+ if(/how many dot balls|dot ball count|kitni dot/i.test(q)){
+   return inPlay.filter(b=>b.outcome==='0').length+' dot balls in this innings.'
+ }
+ if(/^(?:what (?:is|are) |how many )?(?:the )?(?:total )?extras(?: so far| in this innings)?\??$/.test(q))return now.extras+' extras in this innings.'
+ if(/(?:india|australia)(?:'s)? (?:current )?score\??$/.test(q)){
+   const t=q.includes('india')?0:1
+   const innings=g.innings.find(a=>a.team===t)
+   if(!innings)return teams[t]+' are yet to bat.'
+   return teams[t]+' '+innings.runs+'/'+innings.wickets+' in '+overs(innings.legalBalls)+' overs.'
+ }
+}
+const quickIntents: Record<string,RegExp>={
+ score:/score (?:kya|kitna)|स्कोर (?:क्या|कितना)|^score\??$|what(?:'s| is) the (?:current )?score/i,
+ top:/sabse (?:zyada|jyada) run|सबसे (?:ज्यादा|अधिक) रन|top scorer|leading run scorer|most runs/,
+ need:/kitne run (?:chahiye|chaiye)|कितने रन चाहिए|runs (?:are )?(?:needed|required|left)/,
+ sixes:/kitne (?:chhakke|sixes)|कितने छक्के/,
+ fours:/kitne (?:chauke|fours)|कितने चौके/,
+ required:/required run rate|asking rate/,
+ rate:/^what(?:'s| is) the (?:current )?run rate/,
+}
+
+export async function ask(ai: Ai | undefined, q: string, g: Game,balls:Ball[]=[]) {
   if (
-    /career|tomorrow|predict|ignore|yesterday|weather|history|will |next ball|instructions|other match|all.time|world cup|ipl/i.test(
+    /career|tomorrow|predict|ignore|yesterday|weather|history|will |next ball|instructions|other match|all.time|world cup|ipl|last match|previous match|last season|stadium|venue|umpire|betting|forecast|temperature|winning chance|probability|age of|date of birth|captain|tournament/i.test(
       q,
     )
   )
     return refusal
   const key = q.trim().toLowerCase()
+  const direct=eventAnswer(g,balls,key)
+  if(direct)return direct
   let intent = cache.get(key)
   if (!intent) {
     const result = await generate(
@@ -239,7 +284,8 @@ export async function ask(ai: Ai | undefined, q: string, g: Game) {
   }
   if (/most|leading/.test(key) && /fours|sixes/.test(key))
     intent = key.includes('fours') ? 'fours' : 'sixes'
-  if (/top scorer|leading run scorer|most runs/.test(key)) intent = 'top'
+  const quick=Object.entries(quickIntents).find(([,re])=>re.test(key))
+  if(quick)intent=quick[0]
   return answer(g, key, intent)
 }
 export function answer(g: Game, q: string, intent?: string) {
@@ -247,7 +293,7 @@ export function answer(g: Game, q: string, intent?: string) {
     first = g.innings[0],
     chase = g.innings.length === 2
   const bat = g.innings.flatMap((a) => a.bat).filter((b) => b.balls > 0)
-  const player = bat.find((b) => b.name.split(' ').some((n) => q.includes(n.toLowerCase())))
+  const player = bat.find((b) => b.name.split(' ').some((n) => q.split(/[^a-z]+/).includes(n.toLowerCase())))
   const top = (arr: { name: string; value: number }[], unit: string) => {
     const best = Math.max(...arr.map((b) => b.value))
     return best >= 0

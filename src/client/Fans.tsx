@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  CheckCircle2,Flame,HandHeart,ThumbsUp,
+  CheckCircle2,Flame,HandHeart,ThumbsUp,Volume2,Square,PlayCircle,
   LockKeyhole,
   MessageCircle,
   Mic,
@@ -240,12 +240,14 @@ export function Fans({
   live,
   login,
   ask,
-  switchTab,
-}: Props & { ask: boolean; switchTab: (ask: boolean) => void }) {
+  switchTab,replay,
+}: Props & { ask: boolean; switchTab: (ask: boolean) => void; replay:(seq:number)=>void }) {
   const { messages, user, status } = live
   const [chat, setChat] = useState(''),
     [question, setQuestion] = useState(''),
     [error, setError] = useState('')
+  const [speaking,speak]=useState<number|null>(null)
+  const [language,setLanguage]=useState('en-IN')
   const [qa, setQa] = useState<{ question: string; answer: string; asOf: number }[]>([])
   const [busy, setBusy] = useState(false),
     [listening, setListening] = useState(false)
@@ -266,6 +268,17 @@ export function Fans({
     if (el && follow.current) el.scrollTop = el.scrollHeight
     else if (!ask) setUnread((n) => n + 1)
   }, [messages.at(-1)?.id, qa, ask, busy])
+  function readAnswer(text:string,id:number){
+    speechSynthesis.cancel()
+    if(speaking===id){speak(null);return}
+    const utterance=new SpeechSynthesisUtterance(text)
+    utterance.lang='en-IN'
+    utterance.onend=()=>speak(old=>old===id?null:old)
+    utterance.onerror=event=>{if(!['interrupted','canceled'].includes(event.error))setError('Audio playback is unavailable on this device.');speak(old=>old===id?null:old)}
+    speak(id)
+    speechSynthesis.speak(utterance)
+  }
+  useEffect(()=>{if(!ask){window.speechSynthesis?.cancel();speak(null)}},[ask])
   function mic() {
     if (listening) {
       voice.current?.abort()
@@ -274,7 +287,7 @@ export function Fans({
     if (!Speech) return
     setError('')
     const r = (voice.current = new Speech())
-    r.lang = 'en-IN'
+    r.lang = language
     r.onresult = (e) => setQuestion(e.results[0][0].transcript)
     r.onerror = () =>
       setError('Voice input unavailable. Check microphone access or type your question.')
@@ -344,7 +357,7 @@ export function Fans({
               <div className="prompts">
                 <Sparkles />
                 <h3>Ask about this match</h3>
-                {['Who is the top scorer?', 'What is the run rate?', 'How many sixes so far?'].map(
+                {['Who is the top scorer?', live.snapshot!.game.innings.length===2?'How many runs are needed?':'What is the run rate?',live.snapshot!.balls.some(b=>b.isWicket)?'Who took the last wicket?':'How many sixes so far?'].map(
                   (q) => (
                     <button key={q} disabled={busy || status !== 'Live'} onClick={() => send(q)}>
                       {q}
@@ -357,7 +370,10 @@ export function Fans({
               <article key={k} className="qa">
                 <strong>{p.question}</strong>
                 <p>{p.answer}</p>
-                <small>Through delivery #{p.asOf}</small>
+                <div className="answer-controls">
+                  <button className="link" onClick={()=>replay(p.asOf)}><PlayCircle size={16}/>Through ball #{p.asOf}</button>
+                  {'speechSynthesis' in window&&<button aria-label={speaking===k?'Stop playback':'Read answer aloud'} onClick={()=>readAnswer(p.answer,k)}>{speaking===k?<Square size={16}/>:<Volume2 size={17}/>}</button>}
+                </div>
               </article>
             ))}
             {busy && <p>Checking the scorecard…</p>}
@@ -414,6 +430,9 @@ export function Fans({
           {error}
         </div>
       )}
+      {ask&&Speech&&<div className="voice-lang">
+      <label>Voice input <select aria-label="Voice input language" disabled={listening} value={language} onChange={e=>setLanguage(e.target.value)}><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option></select></label><span>Answers in English</span>
+      </div>}
       <form
         className="composer"
         onSubmit={(e) => {

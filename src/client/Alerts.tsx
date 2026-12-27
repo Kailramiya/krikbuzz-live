@@ -7,9 +7,36 @@ const supported=()=> 'serviceWorker' in navigator && 'PushManager' in window && 
 export function Alerts({live,login}:{live:Live;login:()=>void}){
  const dialog=useRef<HTMLDialogElement>(null)
  const [active,setActive]=useState(()=>localStorage.getItem(storageKey))
+ const [inTab,setInTab]=useState(()=>sessionStorage.getItem('kb-in-tab'))
+ const [wicket,setWicket]=useState('')
  const [busy,setBusy]=useState(false),[error,setError]=useState('')
  const cycle=live.snapshot?.game.cycle
  const enabled=!!cycle&&active===String(cycle)
+ const local=!!cycle&&inTab===String(cycle)
+ const latest=live.snapshot?.balls.at(-1)
+ useEffect(()=>{
+   if(!supported())return
+   function received(e:MessageEvent){if(e.data?.type==='wicket-alert'&&e.data.cycle===cycle)setWicket(e.data.body)}
+   navigator.serviceWorker.addEventListener('message',received)
+   return ()=>navigator.serviceWorker.removeEventListener('message',received)
+ },[cycle])
+ const previous=useRef(latest?.seq)
+ useEffect(()=>{
+   const old=previous.current
+   previous.current=latest?.seq
+   if(!local||live.status!=='Live'||!latest?.isWicket||old===latest.seq||!old)return
+   setWicket(latest.bowler+' bowls '+latest.batter+' for '+latest.batterRuns)
+ },[latest?.seq,local,live.status])
+ useEffect(()=>{
+   if(!wicket)return
+   const id=setTimeout(()=>setWicket(''),3700)
+   return ()=>clearTimeout(id)
+ },[wicket])
+ function setForeground(on:boolean){
+   if(on)sessionStorage.setItem('kb-in-tab',String(cycle))
+   else sessionStorage.removeItem('kb-in-tab')
+   setInTab(on?String(cycle):null)
+ }
  const [key,setKey]=useState<string|null>(null)
  const [checking,setChecking]=useState(false)
  function open(){
@@ -36,15 +63,16 @@ export function Alerts({live,login}:{live:Live;login:()=>void}){
       }
       localStorage.removeItem(storageKey);setActive(null)
     }else{
-      const sub=existing||await reg.pushManager.subscribe({applicationServerKey:key!,userVisibleOnly:true})
+      const sub=existing||await Promise.race([reg.pushManager.subscribe({applicationServerKey:key!,userVisibleOnly:true}),new Promise<never>((_,reject)=>setTimeout(()=>reject(new Error('Push provider unavailable. Try in-tab alerts instead.')),30000))])
       await api(path+'/alerts',{action:'enable',cycle,subscription:sub.toJSON()})
-      localStorage.setItem(storageKey,String(cycle));setActive(String(cycle))
+      setForeground(false);localStorage.setItem(storageKey,String(cycle));setActive(String(cycle))
     }
   }catch(e){setError(e instanceof DOMException?'Push service unavailable. Check your browser notification settings.':(e as Error).message)}
   finally{setBusy(false)}
  }
  return <>
- <button onClick={open} className={'bell '+(enabled?'active':'')} aria-label="Wicket alerts" title="Wicket alerts">{enabled?<BellRing size={19}/>:<Bell size={19}/>}</button>
+ <button onClick={open} className={'bell '+(enabled||local?'active':'')} aria-label="Wicket alerts" title="Wicket alerts">{enabled||local?<BellRing size={19}/>:<Bell size={19}/>}</button>
+ {wicket&&<div className="toast wicket-msg" role="status"><strong>Wicket!</strong> {wicket}</div>}
  <dialog ref={dialog} className="alert-dialog" aria-labelledby="alert-title" onClick={e=>{if(e.target===dialog.current)dialog.current.close()}}>
  <div className="dialog-content">
  <button className="close" aria-label="Close" onClick={()=>dialog.current?.close()}><X/></button>
@@ -54,6 +82,8 @@ export function Alerts({live,login}:{live:Live;login:()=>void}){
  {!supported()?<p className="error">Push is unavailable in this browser. On iPhone, add the app to your Home Screen and open it there.</p>:
  <button className="primary" disabled={busy||checking||live.status!=='Live'||(!key&&!enabled)} onClick={toggle}>{checking?'Checking browser…':busy?'Updating…':!live.user?'Sign in for alerts':enabled?'Turn off alerts':'Notify me for this match'}</button>}
  {supported()&&!checking&&!key&&!error&&<p>Push notifications are unavailable on this server.</p>}
+ {!enabled&&<button className="link" disabled={busy||!cycle} onClick={()=>setForeground(!local)}>{local?'Turn off in-tab alerts':'Only alert me in this tab'}</button>}
+ {local&&<p role="status">In-tab alerts are on for this match. Keep this page open.</p>}
  {error&&<p role="alert" className="error">{error}</p>}
  </div></dialog>
  </>

@@ -28,7 +28,7 @@ export async function sendWicket(keys:JsonWebKey,sub:z.infer<typeof subscription
  adminContact:contact,options:{ttl:20,urgency:'high'},
  payload:{title:'Wicket! '+teams[team]+' '+b.score.runs+'/'+b.score.wickets,body:b.bowler+' bowls '+b.batter+' for '+b.batterRuns+' · '+b.score.overs+' overs',seq:b.seq,cycle:b.cycle}
  }})
- const res=await fetch(message.endpoint,{method:'POST',headers:message.headers,body:message.body,redirect:'error',signal:AbortSignal.timeout(6000)})
+ const res=await fetch(message.endpoint,{method:'POST',headers:message.headers,body:message.body,redirect:'manual',signal:AbortSignal.timeout(6000)})
  await res.body?.cancel()
  return res.status
 }

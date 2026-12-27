@@ -84,3 +84,9 @@
 .pts3{color:#855100}
 .pts10{color:#04704a}
 @media(max-width:440px){.history-row{gap:7px;padding:12px}.history .panel-title h2{font-size:15px}.history .panel-title>span{font-size:11px}.reactions{padding:7px 9px;gap:6px}.reactions button{padding-inline:4px;gap:5px}}
+.wicket-msg {background:#a50e38;top:15px;bottom:auto;z-index:7}
+.answer-controls,.voice-lang{display:flex;justify-content:space-between;align-items:center;color:var(--sub);font-size:12px}
+.answer-controls button{min-width:44px}
+.voice-lang{margin-inline:15px}
+.voice-lang select{min-height:44px;font-weight:600;color:var(--ink);padding-inline:2px}
+.voice-lang span{font-size:11px}

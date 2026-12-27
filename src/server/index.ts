@@ -184,11 +184,13 @@ export class Match extends DurableObject<Env> {
     const rows=this.db.exec<{endpoint:string,subscription:string}>('SELECT endpoint,subscription FROM alerts WHERE cycle=?',b.cycle).toArray()
     // Keep push fan-out separate from scoring and within the connection budget.
     for(let n=0;n<rows.length;n+=4){
-      await Promise.allSettled(rows.slice(n,n+4).map(async row=>{
+      const results=await Promise.allSettled(rows.slice(n,n+4).map(async row=>{
         const status=await sendWicket(keys.priv,JSON.parse(row.subscription),b,team,'https://krikbuzz-live-app.aman-matchday.workers.dev/')
+        console.log('Wicket delivery',b.seq,status)
         if(status===404||status===410)this.db.exec('DELETE FROM alerts WHERE endpoint=? AND cycle=?',row.endpoint,b.cycle)
         else if(status>=400)console.warn('Wicket notification unavailable',status)
       }))
+      for(const r of results)if(r.status==='rejected')console.warn('Wicket delivery error',r.reason.name,r.reason.message?.split('https://')[0]?.slice(0,90))
     }
   }
   private tick() {
@@ -511,7 +513,9 @@ export class Match extends DurableObject<Env> {
       const limited = this.limit('ask:' + c.req.header('CF-Connecting-IP'), 20, 60000)
       if (limited) return limited
       const g = this.game
-      return c.json({ answer: await ask(this.env.AI, data.data.question, g), asOf: g.seq })
+      const balls=this.balls(this.start-1)
+      const response=await ask(this.env.AI,data.data.question,g,balls)
+      return c.json({answer:response,asOf:g.seq,cycle:g.cycle})
     })
     app.notFound(() => fail('Match or endpoint not found', 404))
   }
