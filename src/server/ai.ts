@@ -1,3 +1,4 @@
+import { scope, periodStats } from './stats'
 import type { AskContext as Context, MatchReply } from '../shared/cricket'
 import { replay } from '../shared/analysis'
 import { reference, subject, message, type Archive } from './questions'
@@ -377,6 +378,11 @@ export async function askMatch(
     if (!/what happened|tell me about|stat[s]? (?:of|for)/.test(key))
       key = key.slice(0, cutoff.index).trim()
   }
+  const stats = periodStats(g, key, balls, refusal)
+  if (stats)
+    return stats === refusal
+      ? message(refusal, g)
+      : { answer: stats, cycle: g.cycle, asOf: g.seq, kind: 'stat', player: subject(stats) }
   const special = reference(key, g, balls, archive, context)
   if (special) return special
   if (/\b(?:last|latest) wicket\b/.test(key)) {
@@ -449,19 +455,8 @@ export function answer(g: Game, q: string, intent?: string) {
   const i = current(g),
     first = g.innings[0],
     chase = g.innings.length === 2
-  const selected = g.innings.filter((a) =>
-    /\bindia\b/.test(q)
-      ? a.team === 0
-      : /\baustralia\b/.test(q)
-        ? a.team === 1
-        : /first innings|innings 1/.test(q)
-          ? a === first
-          : /second innings|innings 2/.test(q)
-            ? a === g.innings[1]
-            : /this innings/.test(q)
-              ? a === i
-              : true,
-  )
+  const { selected, specific } = scope(g, q)
+  const target = specific ? selected[0] : i
   const bat = selected.flatMap((a) => a.bat).filter((b) => b.balls > 0)
   const player = bat.find((b) =>
     b.name.split(' ').some((n) => q.split(/[^a-z]+/).includes(n.toLowerCase())),
@@ -487,11 +482,8 @@ export function answer(g: Game, q: string, intent?: string) {
       )
     case 'bowler': {
       if (!/\b(?:best|top|leading|most|highest|leader|leads)\b/.test(q)) return refusal
-      const bowlers = g.innings
-        .filter((a) =>
-          /\bindia\b/.test(q) ? a.team === 1 : /\baustralia\b/.test(q) ? a.team === 0 : true,
-        )
-        .flatMap((a) => a.bowl)
+      const bowlers = scope(g, q, true)
+        .selected.flatMap((a) => a.bowl)
         .filter((b) => b.balls || b.runs)
       if (!bowlers.length) return refusal
       if (!bowlers.some((b) => b.wickets)) return 'No bowler has taken a wicket yet.'
@@ -518,24 +510,32 @@ export function answer(g: Game, q: string, intent?: string) {
       )
     }
     case 'score':
-      return i.runs + '/' + i.wickets + ' in ' + overs(i.legalBalls) + ' overs.'
+      return target
+        ? target.runs + '/' + target.wickets + ' in ' + overs(target.legalBalls) + ' overs.'
+        : refusal
     case 'rate':
-      return 'Current run rate is ' + rate(i.runs, i.legalBalls).toFixed(2) + '.'
+      return target
+        ? (specific ? teams[target.team] + ' run rate is ' : 'Current run rate is ') +
+            rate(target.runs, target.legalBalls).toFixed(2) +
+            '.'
+        : refusal
     case 'need':
-      return chase && !i.done
+      return chase && !i.done && target === i
         ? count(need, 'runs') + ' needed from ' + count(30 - i.legalBalls, 'balls') + '.'
         : refusal
     case 'target':
       return first.done ? 'The target is ' + (first.runs + 1) + '.' : refusal
     case 'required':
-      return chase && !i.done
+      return chase && !i.done && target === i
         ? 'Required run rate is ' + rate(need, 30 - i.legalBalls).toFixed(2) + '.'
         : refusal
     case 'balls':
       if (!/\b(?:remaining|left|to go|still to play|available)\b/.test(q)) return refusal
       return count(i.done ? 0 : 30 - i.legalBalls, 'balls') + ' remaining in this innings.'
     case 'wickets':
-      return count(i.wickets, 'wickets') + ' down in this innings.'
+      return target
+        ? count(target.wickets, 'wickets') + ' down for ' + teams[target.team] + '.'
+        : refusal
     case 'player':
       return player
         ? player.name +
@@ -583,7 +583,9 @@ export function answer(g: Game, q: string, intent?: string) {
         'runs',
       )
     case 'partnership':
-      return !i.done ? 'The current partnership is ' + count(i.partnership, 'runs') + '.' : refusal
+      return !i.done && target === i
+        ? 'The current partnership is ' + count(i.partnership, 'runs') + '.'
+        : refusal
     case 'result':
       return g.result || refusal
     default:

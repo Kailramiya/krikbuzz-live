@@ -44,3 +44,35 @@ await check('Who is the top scorer?', (a, b, balls) => {
   assert.ok(a.includes('— ' + high + ' run'))
 })
 await check('What will the weather be tomorrow?', (a) => assert.match(a, /recorded/))
+// This deployment has a permanent, completed match with both innings recorded.
+if (new URL(base).hostname === 'krikbuzz-live-app.aman-matchday.workers.dev') {
+  const recorded = [
+    ['What was the score in the first innings?', /India 66\/0 in 5.0 overs/],
+    ['How many wickets did India lose?', /India lost 0 wickets/],
+    ['Who is the most economical bowler?', /Jasprit Bumrah .*7.00 runs per over/],
+
+    ['What was the highest scoring over?', /India over 2 — 18 runs/],
+  ]
+  for (const [question, pattern] of recorded)
+    await check(question.replace('?', '') + ' through ball #1268?', (a, b) => {
+      assert.equal(b.seq, 1268)
+      assert.match(a, pattern)
+    })
+  await check('How many runs off the last 6 balls through ball #1268?', (a, b, balls) => {
+    // Derive the runs and wickets from the two official score snapshots,
+    // independently of the application's per-delivery aggregation.
+    const before = balls.find(
+      (d) => d.innings === b.innings && d.isLegal && d.score.legalBalls === b.score.legalBalls - 6,
+    )
+    assert.equal(before.seq, 1261)
+    assert.ok(
+      a.endsWith(
+        b.score.runs -
+          before.score.runs +
+          ' runs, ' +
+          (b.score.wickets - before.score.wickets) +
+          ' wicket.',
+      ),
+    )
+  })
+}

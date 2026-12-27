@@ -88,3 +88,25 @@ it('keeps a bowler lookup distinct from a batter dismissal', async () => {
   expect(result.answer).toContain('2 wickets')
   expect(result.replaySeq).toBe(1206)
 })
+
+it('uses the named innings and distinguishes economy from wicket count', async () => {
+  const { game, balls } = simulate(
+    1,
+    20,
+    ...Array(6).fill('4'),
+    ...Array(24).fill('1'),
+    '2',
+    'Wd',
+    'W',
+    '0',
+    '1',
+  )
+  const query = async (q: string) => (await askMatch(wrong, q, game, balls)).answer
+  expect(await query('What was the score in the first innings?')).toBe('India 48/0 in 5.0 overs.')
+  expect(await query('How many wickets did India lose?')).toBe('India lost 0 wickets.')
+  expect(await query('How many wickets did India take?')).toBe('India took 1 wicket.')
+  expect(await query('Who is the most economical bowler?')).toContain('Josh Hazlewood (6.00')
+  expect(await query('What was the highest scoring over?')).toBe('India over 1 — 24 runs.')
+  expect(await query('How many runs off the last 3 balls?')).toContain('2 runs, 1 wicket.')
+  expect(await query('How many runs off the last 6 balls?')).toContain('recorded')
+})

@@ -124,3 +124,13 @@ it('uses only computed facts in highlights and maintains fallbacks', async () =>
   expect(highlights.highlights[0]).toBe('No wickets fell')
   expect((await summarize(model('999'), g)).highlights).toHaveLength(3)
 })
+it('does not send a new batter in after a last-ball wicket', () => {
+  const g = play(...Array<Outcome>(29).fill('0'), 'W')
+  const i = current(g)
+  expect(i.done).toBe(true)
+  expect([i.striker, i.other].sort()).toEqual([0, 1])
+})
+it('does not carry a free hit after a no-ball wins the chase', () => {
+  const g = play(...Array<Outcome>(30).fill('0'), 'Nb')
+  expect(current(g)).toMatchObject({ done: true, freeHit: false, legalBalls: 0, runs: 1 })
+})

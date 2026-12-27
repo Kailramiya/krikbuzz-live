@@ -120,7 +120,7 @@ export function deliver(g: Game, outcome: Outcome, timestamp: number) {
       bowler.wickets++
       i.partnership = 0
       batter.out = 'b ' + bowler.name
-      if (i.wickets < 10) i.striker = i.wickets + 1
+      if (i.wickets < 10 && i.legalBalls < 30) i.striker = i.wickets + 1
     }
   } else if (outcome === 'Nb') i.freeHit = true
   const complete = isLegal && i.legalBalls % 6 === 0
@@ -128,6 +128,7 @@ export function deliver(g: Game, outcome: Outcome, timestamp: number) {
   const first = g.innings[0],
     chased = g.innings.length === 2 && i.runs > first.runs
   i.done = i.legalBalls === 30 || i.wickets === 10 || chased
+  if (i.done) i.freeHit = false
   if (i.done && g.innings.length === 2) {
     const margin = chased ? 10 - i.wickets : first.runs - i.runs
     g.result = margin
