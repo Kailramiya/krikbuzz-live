@@ -143,7 +143,8 @@ export function useLive() {
     }
     let syncing = true,
       seenLive = !!offlineStart
-    const backlog: Ball[] = []
+    let backlog: Recap | null = null
+    let priority = -1
     let disposed = false,
       ws: WebSocket | undefined,
       retry = 0,
@@ -194,15 +195,30 @@ export function useLive() {
           ws?.close()
           return
         }
-        if (syncing && seenLive) backlog.push(m)
+        if (syncing && seenLive) {
+          backlog ??= recap([])
+          backlog.runs += m.runs + m.extras
+          backlog.count++
+          if (m.isWicket) backlog.wickets++
+          if (m.runs >= 4) backlog.boundaries++
+          const rank = m.isWicket ? 3 : m.runs === 6 ? 2 : m.runs === 4 ? 1 : 0
+          if (rank > priority) {
+            priority = rank
+            backlog.featured = m.seq
+          }
+        }
         const newCycle = m.cycle !== snap.game.cycle
-        const game = structuredClone(snap.game)
-        deliver(game, m.outcome, m.timestamp)
+        // sync_complete supplies the authoritative scorecard. Track only the
+        // cursor and current cycle deliveries during a long offline replay.
+        const game = syncing
+          ? { ...snap.game, seq: m.seq, cycle: m.cycle }
+          : structuredClone(snap.game)
+        if (!syncing) deliver(game, m.outcome, m.timestamp)
         const next: Snapshot = {
           ...snap,
           game,
           cheers: newCycle ? undefined : snap.cheers,
-          balls: [...snap.balls.filter((b) => b.cycle === m.cycle), m],
+          balls: newCycle ? [m] : [...snap.balls, m],
         }
         // Keep replay in memory until the server confirms the cursor.
         if (syncing) snap = next
@@ -215,7 +231,8 @@ export function useLive() {
       } else if (m.type === 'sync_complete') {
         if (m.seq !== snap.game.seq || m.cycle !== snap.game.cycle) {
           snap = null
-          backlog.length = 0
+          backlog = null
+          priority = -1
           ws?.close()
           return
         }
@@ -227,9 +244,10 @@ export function useLive() {
           poll: m.poll,
           cheers: m.cheers,
         })
-        if (backlog.length) {
-          setMissed(recap(backlog))
-          backlog.length = 0
+        if (backlog) {
+          setMissed(backlog)
+          backlog = null
+          priority = -1
         }
         seenLive = true
         syncing = false

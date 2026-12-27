@@ -48,6 +48,7 @@ export class Match extends DurableObject<Env> {
   private lastTime = 0
   private random = roll(crypto.getRandomValues(new Uint32Array(1))[0] || 1)
   private cheers = { Cheer: 0, Fire: 0, Clap: 0 }
+  private replaying = new Set<WebSocket>()
   private windows = new Map<string, number[]>()
   private library = new Map<Outcome, string[]>()
   private pushKeys = readKeys(this.env.VAPID_KEYS)
@@ -59,6 +60,10 @@ export class Match extends DurableObject<Env> {
       'CREATE TABLE IF NOT EXISTS alerts(endpoint TEXT PRIMARY KEY, user_id TEXT, cycle INTEGER, subscription TEXT)',
     )
     this.accounts = new Accounts(db, env)
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS chat_windows(user_id TEXT PRIMARY KEY, times TEXT, updated INTEGER) WITHOUT ROWID',
+    )
+    db.exec('CREATE INDEX IF NOT EXISTS by_chat_activity ON chat_windows(updated)')
     db.exec('CREATE TABLE IF NOT EXISTS balls(seq INTEGER PRIMARY KEY, start INTEGER, data TEXT)')
     db.exec(
       "CREATE TABLE IF NOT EXISTS predictions(user_id TEXT,cycle INTEGER,innings INTEGER, over INTEGER,bucket TEXT,points INTEGER DEFAULT 0,status TEXT DEFAULT 'pending',PRIMARY KEY(user_id,cycle,innings,over))",
@@ -134,6 +139,7 @@ export class Match extends DurableObject<Env> {
   private broadcast(event: unknown) {
     const text = JSON.stringify(event)
     for (const socket of this.ctx.getWebSockets()) {
+      if (this.replaying.has(socket)) continue
       try {
         socket.send(text)
       } catch {
@@ -143,7 +149,19 @@ export class Match extends DurableObject<Env> {
   }
   private limit(key: string, max: number, ms: number) {
     const now = Date.now()
-    const recent = (this.windows.get(key) || []).filter((t) => t > now - ms)
+    // Persist the mandatory chat limit across dormancy and deployments.
+    const chatUser = key.startsWith('chat:') ? key.slice(5) : null
+    const row = chatUser
+      ? this.db
+          .exec<{ times: string }>('SELECT times FROM chat_windows WHERE user_id=?', chatUser)
+          .toArray()[0]
+      : null
+    const times: number[] = chatUser
+      ? row
+        ? JSON.parse(row.times)
+        : []
+      : this.windows.get(key) || []
+    const recent = times.filter((t) => t > now - ms)
     if (recent.length >= max) {
       const retryAfter = Math.ceil((recent[0] + ms - now) / 1000)
       return Response.json(
@@ -152,6 +170,15 @@ export class Match extends DurableObject<Env> {
       )
     }
     recent.push(now)
+    if (chatUser) {
+      this.db.exec(
+        'INSERT INTO chat_windows VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET times=excluded.times,updated=excluded.updated',
+        chatUser,
+        JSON.stringify(recent),
+        now,
+      )
+      return
+    }
     this.windows.set(key, recent)
     if (this.windows.size > 2000)
       for (const [k, list] of this.windows) if (list.at(-1)! <= now - 60000) this.windows.delete(k)
@@ -285,6 +312,10 @@ export class Match extends DurableObject<Env> {
     if (b.ball === 1 || b.inningsEnd) this.broadcast({ type: 'poll', poll: this.poll() })
     if (start === b.seq) this.db.exec('DELETE FROM alerts WHERE cycle<?', b.cycle)
     if (b.isWicket) this.ctx.waitUntil(this.notifyWickets(b, i.team))
+    if (b.seq % 240 === 0) {
+      this.db.exec('DELETE FROM chat_windows WHERE updated<=?', b.timestamp - 10000)
+      this.db.exec('DELETE FROM sessions WHERE expires<=?', b.timestamp)
+    }
     if (b.overEnd) {
       this.broadcast({
         type: 'prediction_result',
@@ -304,7 +335,10 @@ export class Match extends DurableObject<Env> {
             b.seq,
             JSON.stringify(summary),
           )
-          this.broadcast({ type: 'summary', summary })
+          const newest = this.db
+            .exec<{ seq: number }>('SELECT seq FROM innings_summaries ORDER BY seq DESC LIMIT 1')
+            .one()
+          if (newest.seq === b.seq) this.broadcast({ type: 'summary', summary })
         }),
       )
     }
@@ -358,26 +392,57 @@ export class Match extends DurableObject<Env> {
     const since = cursor(req)
     if (since < 0 || since > this.game.seq) return fail('Invalid cursor')
     const pair = new WebSocketPair()
-    // Synchronous SQL + socket sends form one uninterrupted turn. No alarm can
-    // interleave a live delivery between the replay query and sync_complete.
     this.ctx.acceptWebSocket(pair[1])
-    for (const row of this.db.exec<{ data: string }>(
-      'SELECT data FROM balls WHERE seq>? ORDER BY seq',
-      since,
-    ))
-      pair[1].send(row.data)
-    pair[1].send(JSON.stringify({ type: 'sync_complete', ...this.snapshot() }))
+    this.ctx.waitUntil(this.replaySocket(pair[1], since))
     return new Response(null, { status: 101, webSocket: pair[0] })
+  }
+  private async replaySocket(socket: WebSocket, cursor: number) {
+    // No live broadcast can overtake a replay. Large histories yield between
+    // batches, then catch up to the moving head. The final read, sync marker
+    // and removal from this set remain in one uninterrupted turn.
+    this.replaying.add(socket)
+    try {
+      while (cursor < this.game.seq) {
+        if (socket.readyState !== WebSocket.OPEN) return
+        const end = Math.min(this.game.seq, cursor + 256)
+        for (const row of this.db.exec<{ seq: number; data: string }>(
+          'SELECT seq,data FROM balls WHERE seq>? AND seq<=? ORDER BY seq',
+          cursor,
+          end,
+        )) {
+          if (row.seq !== cursor + 1) throw Error('Missing sequence')
+          socket.send(row.data)
+          cursor = row.seq
+        }
+        if (cursor !== end) throw Error('Incomplete replay')
+        if (cursor < this.game.seq) await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      socket.send(JSON.stringify({ type: 'sync_complete', ...this.snapshot() }))
+    } catch {
+      if (socket.readyState === WebSocket.OPEN) socket.close(1011, 'Resume from last sequence')
+    } finally {
+      this.replaying.delete(socket)
+    }
   }
   private routes() {
     const app = this.app
+    app.use('/api/*', async (c, next) => {
+      await next()
+      c.header('Cache-Control', 'no-store')
+    })
+    app.onError(() => fail('Match service unavailable. Please retry.', 503))
     app.get('/ws', (c) => this.openSocket(c.req.raw))
     for (const mode of ['signup', 'login'] as const) {
       app.post('/api/auth/' + mode, async (c) => {
         const limited = this.limit('auth:' + c.req.header('CF-Connecting-IP'), 30, 60000)
         if (limited) return limited
         const data = (mode === 'login' ? login : signup).safeParse(await body(c.req.raw))
-        if (!data.success) return fail('Use a valid email, name and password of 6–72 bytes.')
+        if (!data.success)
+          return fail(
+            mode === 'login'
+              ? 'Enter a valid email and password.'
+              : 'Enter your name, a valid email and at least 6 password characters (72 bytes maximum).',
+          )
         return this.accounts.authenticate(data.data)
       })
     }

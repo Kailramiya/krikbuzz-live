@@ -30,6 +30,7 @@ export class Accounts {
     sql.exec(
       'CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id TEXT, expires INTEGER)',
     )
+    sql.exec('CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires)')
   }
   async authenticate(data: z.infer<typeof login> & { name?: string }) {
     const { email, password, name } = data
