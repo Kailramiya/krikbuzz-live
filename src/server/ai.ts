@@ -6,10 +6,12 @@ export async function generate(ai:Ai|undefined,system:string,input:string,limit=
  let timer:number|undefined
  try{
  const result=await Promise.race([
- ai.run(model,{messages:[{role:'system',content:system},{role:'user',content:input}],max_tokens:limit,temperature:0.2}) as Promise<{response?:string}>,
+ ai.run(model,{messages:[{role:'system',content:system},{role:'user',content:input}],max_tokens:limit,temperature:0.2}) as Promise<{response?:string,choices?:{message?:{content?:string}}[]}>,
  new Promise<undefined>(resolve=>{timer=setTimeout(resolve,4500)})])
- return result?.response?.trim()||''
- }catch{console.warn('AI request failed');return ''}finally{clearTimeout(timer)}
+ const text=result?.response??result?.choices?.[0]?.message?.content
+ if(!text)console.warn('AI task did not return text',limit)
+ return text?.trim()||''
+ }catch{console.warn('AI request failed',limit);return ''}finally{clearTimeout(timer)}
 }
 const local:Record<Outcome,string[]>={
  '0':['{batter} gets no run off {bowler}.','A dot ball for {bowler} against {batter}.'],
